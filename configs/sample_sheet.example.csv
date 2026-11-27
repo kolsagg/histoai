@@ -1,0 +1,5 @@
+animal_id,genotype,condition,organ,stain,section_id,file,series,channel_order,depot
+M01,WT,Chow,heart,WGA+IB4,S1,/Volumes/LabSSD/lif/M01_heart.lif,TileScan 1/Merged,"WGA,IB4,DAPI",
+M01,WT,Chow,heart,WGA+IB4,S2,/Volumes/LabSSD/lif/M01_heart.lif,TileScan 2/Merged,"WGA,IB4,DAPI",
+M02,Musclin-KO,HFpEF,heart,WGA+IB4,S1,/Volumes/LabSSD/lif/M02_heart.lif,0,"WGA,IB4,DAPI",
+M02,Musclin-KO,HFpEF,adipose,Sirius Red,S1,/Volumes/LabSSD/lif/M02_fat.lif,1,,eWAT

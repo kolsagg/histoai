@@ -1,0 +1,6 @@
+# Regex aliases (case-insensitive) from raw channel names to canonical targets.
+# Prefer `channel_order` in the sample sheet when LAS X names channels by LUT colour.
+aliases:
+  WGA: ['\bwga\b', 'wheat\s*germ']
+  IB4: ['\bib4\b', 'isolectin', 'griffonia']
+  DAPI: ['\bdapi\b', 'hoechst']

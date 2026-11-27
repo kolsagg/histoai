@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "histoai"
+version = "0.1.0"
+description = "Reproducible bioimage analysis for HFpEF mouse histology (Leica .lif; Heart / Quad / Adipose)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "scikit-image>=0.22",
+    "dask[array]>=2024.1",
+    "zarr>=3.0",
+    "tifffile>=2024.1",
+    "pillow>=10.0",
+    "pydantic>=2.6",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "pandas>=2.1",
+    "pyarrow>=15.0",
+]
+
+[project.optional-dependencies]
+# Leica .lif support. bioio-lif is the primary reader, readlif the fallback.
+lif = ["bioio>=1.1", "bioio-lif>=1.0", "readlif>=0.6.5"]
+# Phase 2+ (not used yet): segmentation backends.
+ml = ["torch>=2.2", "cellpose>=3.0"]
+dev = ["pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.5", "mypy>=1.10"]
+
+[project.scripts]
+histoai = "histoai.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/histoai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore:Setting the shape on a NumPy array:DeprecationWarning"]
+markers = [
+    "lif: needs a real Leica .lif file (set HISTOAI_TEST_LIF=/path/to/file.lif)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["SIM105"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true

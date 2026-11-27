@@ -1,0 +1,254 @@
+"""Command-line interface: ``histoai inspect | convert | fixtures | sheet | device``."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Annotated
+
+import dask
+import typer
+
+from histoai.core.device import select_device
+from histoai.core.provenance import RunRecord
+from histoai.core.settings import Settings
+from histoai.io import ChannelMapper, SeriesInfo, open_image
+from histoai.io.export import write_ome_zarr
+from histoai.qc import save_thumbnail
+
+app = typer.Typer(add_completion=False, no_args_is_help=True,
+                  help="HistoAI: reproducible histology quantification (Phase 1: I/O + metadata).")
+sheet_app = typer.Typer(no_args_is_help=True, help="Sample sheet tools.")
+app.add_typer(sheet_app, name="sheet")
+
+log = logging.getLogger("histoai")
+
+SettingsOpt = Annotated[Path | None, typer.Option("--settings", help="Settings YAML.")]
+ReaderOpt = Annotated[str, typer.Option(help="auto | bioio-lif | readlif | ometiff")]
+ChannelOrderOpt = Annotated[
+    str | None, typer.Option(help="Channel names in acquisition order, e.g. WGA,IB4,DAPI")
+]
+PixelOpt = Annotated[
+    float | None, typer.Option(help="Override µm/px (recorded as user_override). Avoid.")
+]
+
+
+def _setup(verbose: bool, settings_path: Path | None) -> Settings:
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.WARNING,
+                        format="%(levelname)s %(name)s: %(message)s")
+    settings = Settings.load(settings_path)
+    if settings.cache_dir:
+        settings.cache_dir.mkdir(parents=True, exist_ok=True)
+        dask.config.set({"temporary-directory": str(settings.cache_dir)})
+    return settings
+
+
+def _split(v: str | None) -> list[str] | None:
+    return [c.strip() for c in re.split(r"[,;|]", v) if c.strip()] if v else None
+
+
+def _safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name.replace("/", "__")).strip("_") or "series"
+
+
+def _describe(info: SeriesInfo) -> str:
+    c, z, y, x = info.shape_czyx
+    hy, hx = info.physical_extent_mm
+    chans = ", ".join(f"{ch.index}:{ch.raw_name}->{ch.name}[{ch.matched_by}]" for ch in info.channels)
+    mosaic = f" mosaic({info.n_tiles} tiles)" if info.is_mosaic else ""
+    return (f"[{info.index}] {info.name}\n"
+            f"    shape CZYX={c}x{z}x{y}x{x} {info.dtype}{' RGB' if info.is_rgb else ''}{mosaic}"
+            f"  ({info.nbytes / 1e9:.2f} GB)\n"
+            f"    pixel {info.pixel_size.x_um:.4f} x {info.pixel_size.y_um:.4f} µm "
+            f"({info.pixel_size.source})  extent {hy:.2f} x {hx:.2f} mm\n"
+            f"    channels {chans}")
+
+
+# --------------------------------------------------------------------------- inspect
+@app.command()
+def inspect(
+    path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help=".lif / .ome.tif")],
+    reader: ReaderOpt = "auto",
+    channel_order: ChannelOrderOpt = None,
+    pixel_size_um: PixelOpt = None,
+    out: Annotated[Path | None, typer.Option(
+        help="If set, write series JSON, QC thumbnails and a run record here.")] = None,
+    dump_xml: Annotated[bool, typer.Option(help="Also save raw file metadata (XML) to --out.")] = False,
+    thumb_px: int = 1024,
+    settings_path: SettingsOpt = None,
+    verbose: Annotated[bool, typer.Option("-v")] = False,
+) -> None:
+    """List series, dimensions, calibration and channel mapping. Reads metadata only
+    (plus a strided preview when --out is given)."""
+    settings = _setup(verbose, settings_path)
+    mapper = ChannelMapper.from_yaml(settings.channels_config)
+    with open_image(path, reader=reader if reader != "auto" else settings.reader,
+                    channel_mapper=mapper, channel_order=_split(channel_order),
+                    pixel_size_override_um=pixel_size_um) as r:
+        infos = r.series()
+        typer.echo(f"{path.name}: {len(infos)} series via '{r.name}'")
+        for note in r.notes:
+            typer.echo(f"  note: {note}")
+        for info in infos:
+            typer.echo(_describe(info))
+        if out is None:
+            return
+        out.mkdir(parents=True, exist_ok=True)
+        rec = RunRecord(command="inspect", parameters={
+            "reader": r.name, "channel_order": _split(channel_order),
+            "pixel_size_override_um": pixel_size_um, "thumb_px": thumb_px})
+        rec.add_input(path)
+        rec.notes += r.notes
+        series_json = out / f"{_safe(path.stem)}.series.json"
+        series_json.write_text(json.dumps([i.model_dump(mode="json") for i in infos], indent=2))
+        rec.outputs.append(str(series_json))
+        for info in infos:
+            png = out / f"{_safe(path.stem)}__{_safe(info.name)}.qc.png"
+            save_thumbnail(r.get_dask(info.index), info, png, max_px=thumb_px)
+            rec.outputs.append(str(png))
+        if dump_xml and (xml := r.raw_metadata()):
+            xml_path = out / f"{_safe(path.stem)}.metadata.xml"
+            xml_path.write_text(xml)
+            rec.outputs.append(str(xml_path))
+        typer.echo(f"wrote {rec.write(out)}")
+
+
+# --------------------------------------------------------------------------- convert
+@app.command()
+def convert(
+    source: Annotated[Path, typer.Argument(exists=True, dir_okay=False,
+                                           help="Image file, or a sample sheet (.csv/.yaml)")],
+    out: Annotated[Path | None, typer.Option(
+        help="Output dir (else HISTOAI_OUTPUT_DIR / settings). Put it on an external drive.")] = None,
+    series: Annotated[list[str] | None, typer.Option(
+        help="Series name or index (repeatable). Default: all.")] = None,
+    reader: ReaderOpt = "auto",
+    channel_order: ChannelOrderOpt = None,
+    pixel_size_um: PixelOpt = None,
+    levels: Annotated[int | None, typer.Option(help="Pyramid levels")] = None,
+    chunk: Annotated[int | None, typer.Option(help="Chunk edge in px")] = None,
+    min_free_gb: Annotated[float | None, typer.Option(help="Keep this much disk free")] = None,
+    workers: Annotated[int, typer.Option(help="dask threads (memory ~ workers x chunk)")] = 4,
+    overwrite: bool = False,
+    settings_path: SettingsOpt = None,
+    verbose: Annotated[bool, typer.Option("-v")] = False,
+) -> None:
+    """Export series to OME-Zarr (optional step: analysis can also read .lif directly).
+    Writes a QC thumbnail per series and a run record."""
+    settings = _setup(verbose, settings_path)
+    try:
+        out_dir = settings.resolve_output_dir(out)
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(2) from e
+    ex = settings.export
+    levels = levels or ex.pyramid_levels
+    chunk = chunk or ex.chunk_yx
+    min_free = ex.min_free_gb if min_free_gb is None else min_free_gb
+    mapper = ChannelMapper.from_yaml(settings.channels_config)
+
+    # Build the job list: (file, series selector, channel_order, px override, output stem)
+    jobs: list[tuple[Path, str | int | None, list[str] | None, float | None, Path]] = []
+    if source.suffix.lower() in {".csv", ".tsv", ".yaml", ".yml"}:
+        from histoai.metadata import SampleSheet
+
+        sheet = SampleSheet.load(source)
+        if missing := sheet.missing_files():
+            typer.echo(f"Missing files: {[str(m) for m in missing]}", err=True)
+            raise typer.Exit(2)
+        for s in sheet.samples:
+            stem = out_dir / _safe(s.animal_id) / f"{s.organ}_{s.stain}_{_safe(s.section_id)}"
+            jobs.append((s.file, s.series_selector, s.channel_order, s.pixel_size_um, stem))
+    else:
+        with open_image(source, reader=reader, channel_mapper=mapper) as r:
+            names = [str(x) for x in series] if series else [str(i.index) for i in r.series()]
+        for sel in names:
+            jobs.append((source, sel, _split(channel_order), pixel_size_um,
+                         out_dir / _safe(source.stem)))
+
+    rec = RunRecord(command="convert", parameters={
+        "source": str(source), "levels": levels, "chunk": chunk, "min_free_gb": min_free,
+        "workers": workers, "reader": reader, "device": select_device(settings.device).name,
+    })
+    with dask.config.set(scheduler="threads", num_workers=workers):
+        for file, sel, order, px, stem in jobs:
+            with open_image(file, reader=reader, channel_mapper=mapper, channel_order=order,
+                            pixel_size_override_um=px) as r:
+                info = r.get_series(sel)
+                arr = r.get_dask(sel)
+                base = stem if source.suffix.lower() in {".csv", ".tsv", ".yaml", ".yml"} \
+                    else stem / _safe(info.name)
+                base.parent.mkdir(parents=True, exist_ok=True)
+                zpath = base.with_name(base.name + ".ome.zarr")
+                typer.echo(f"{file.name}::{info.name} -> {zpath}")
+                write_ome_zarr(arr, info, zpath, levels=levels, chunk_yx=chunk,
+                               overwrite=overwrite, min_free_gb=min_free)
+                png = save_thumbnail(arr, info, base.with_name(base.name + ".qc.png"))
+                rec.add_input(file)
+                rec.notes += [f"{file.name}::{info.name}: {n}" for n in r.notes]
+                rec.outputs += [str(zpath), str(png)]
+    typer.echo(f"wrote {rec.write(out_dir / '_runs')}")
+
+
+# --------------------------------------------------------------------------- fixtures
+@app.command()
+def fixtures(
+    out: Annotated[Path, typer.Argument(help="Directory for the synthetic study")],
+    animals_per_group: int = 3,
+    sections: Annotated[int, typer.Option(help="Sections per animal")] = 2,
+    size: Annotated[int, typer.Option(help="Section edge in px")] = 2048,
+    pixel_size_um: float = 0.5,
+    dapi: bool = True,
+    lut_names: Annotated[bool, typer.Option(
+        help="Name channels Green/Red/Gray like LAS X often does")] = False,
+    bit_depth: Annotated[int, typer.Option(help="12 or 16")] = 16,
+    seed: int = 0,
+) -> None:
+    """Generate synthetic WGA/IB4(/DAPI) heart sections with ground truth + a sample sheet."""
+    from histoai.fixtures import SectionParams, write_fixture_set
+
+    base = SectionParams(height_px=size, width_px=size, pixel_size_um=pixel_size_um,
+                         include_dapi=dapi, bit_depth=bit_depth)
+    sheet = write_fixture_set(out, animals_per_group=animals_per_group,
+                              sections_per_animal=sections, base=base,
+                              channel_naming="lut" if lut_names else "target", seed=seed)
+    rec = RunRecord(command="fixtures", parameters={
+        "animals_per_group": animals_per_group, "sections": sections, "size": size,
+        "pixel_size_um": pixel_size_um, "dapi": dapi, "lut_names": lut_names,
+        "bit_depth": bit_depth, "seed": seed})
+    rec.outputs.append(str(sheet))
+    rec.write(out / "_runs")
+    typer.echo(f"Synthetic study written to {out} (sample sheet: {sheet})")
+
+
+# --------------------------------------------------------------------------- sheet / device
+@sheet_app.command("validate")
+def sheet_validate(sheet: Annotated[Path, typer.Argument(exists=True, dir_okay=False)]) -> None:
+    """Validate a sample sheet and print the animal-level design table."""
+    from histoai.metadata import SampleSheet
+
+    try:
+        s = SampleSheet.load(sheet)
+    except Exception as e:  # noqa: BLE001 - show validation errors verbatim
+        typer.echo(f"INVALID: {e}", err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"{len(s.samples)} sections from {s.to_frame().animal_id.nunique()} animals")
+    typer.echo(s.animals().to_string(index=False))
+    if missing := s.missing_files():
+        typer.echo(f"WARNING missing files: {[str(m) for m in missing]}", err=True)
+
+
+@app.command()
+def device(prefer: str = "auto") -> None:
+    """Show which compute device would be used (MPS / CUDA / CPU)."""
+    d = select_device(prefer)
+    typer.echo(f"{d.name} ({d.reason}; torch {d.torch_version}); "
+               f"python {sys.version.split()[0]}; cpus {os.cpu_count()}")
+
+
+if __name__ == "__main__":
+    app()

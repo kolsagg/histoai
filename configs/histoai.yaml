@@ -1,0 +1,12 @@
+# HistoAI settings. Environment variables HISTOAI_OUTPUT_DIR / HISTOAI_CACHE_DIR override.
+# Point both at an external drive for real tile scans, e.g. /Volumes/LabSSD/histoai
+output_dir: null
+cache_dir: null
+device: auto          # auto | mps | cuda | cpu
+reader: auto          # auto | bioio-lif | readlif | ometiff
+channels_config: configs/channels.yaml
+export:
+  ome_zarr: false     # analysis reads .lif lazily; conversion is opt-in (histoai convert)
+  pyramid_levels: 4
+  chunk_yx: 1024
+  min_free_gb: 20
