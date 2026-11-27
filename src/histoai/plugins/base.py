@@ -13,11 +13,13 @@ by treating sections as independent samples.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
 import dask.array as da
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
@@ -80,3 +82,22 @@ class BaseStainAnalyzer(ABC):
     def analyze(self, image: da.Array, info: SeriesInfo, sample: SampleRecord,
                 out_dir: Path) -> AnalysisResult:
         """Run on one section. ``image`` is lazy CZYX; never call ``.compute()`` on all of it."""
+
+    # ------------------------------------------------------------------ HITL (Phase 4)
+    hitl_target: ClassVar[str | None] = None
+    """Name of the instance-label layer this plugin can export for human correction (e.g.
+    ``"cells"``), or None if the plugin has no correctable instance segmentation."""
+
+    def hitl_predictor(self, image: da.Array, info: SeriesInfo,
+                       sample: SampleRecord) -> tuple[Callable[[np.ndarray], np.ndarray], dict[str, Any]]:
+        """Return ``(predict, description)``: ``predict`` maps a (C, Y, X) crop of this section
+        to an int32 label image, using thresholds calibrated on the whole section exactly as
+        :meth:`analyze` does."""
+        raise PluginError(f"{self.key} has no correctable instance segmentation for HITL")
+
+    @classmethod
+    def hitl_crop_predictor(cls, model: str, channels: list[str], pixel_um: float,
+                            params: dict[str, Any] | None = None) -> tuple[Callable[[np.ndarray], np.ndarray], dict[str, Any]]:
+        """Predictor for already-cropped (C, Y, X) images (evaluation). ``model`` names a
+        backend/model in the plugin's own terms (e.g. ``classical``, ``cyto3``, ``wga_ib4/heart/v002``)."""
+        raise PluginError(f"{cls.key} has no correctable instance segmentation for HITL")

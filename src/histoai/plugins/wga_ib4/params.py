@@ -23,7 +23,9 @@ class WgaSegmentationParams(_Strict):
     h_maxima_um: float = Field(1.5, gt=0, description="Watershed seed depth; larger = fewer splits")
     speck_um2: float = Field(4.0, ge=0, description="Membrane-mask blobs below this are ignored")
     min_object_um2: float = Field(10.0, ge=0, description="Drop segmentation fragments below this")
-    cellpose_model: str = "cyto3"
+    cellpose_model: str = Field(
+        "cyto3", description="Built-in Cellpose model, registry reference (wga_ib4/heart/v001, "
+        "wga_ib4/heart/latest; see `histoai hitl models`) or a weights file")
     cellpose_diameter_um: float = Field(18.0, gt=0)
     cellpose_flow_threshold: float = 0.4
     cellpose_cellprob_threshold: float = 0.0

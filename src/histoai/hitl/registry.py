@@ -1,0 +1,140 @@
+"""Versioned model registry: ``<models_dir>/<stain>/<organ>/<version>/``.
+
+Each version directory holds the weights file and ``model.json`` (training config, dataset
+fingerprint, metrics, base model, device, package versions). Versions are ``v001``, ``v002``
+... and are never overwritten, so a run snapshot that names ``wga_ib4/heart/v003`` stays
+reproducible. Refer to a model as ``<stain>/<organ>/<version>`` or ``<stain>/<organ>/latest``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import histoai
+from histoai.core.provenance import package_versions
+from histoai.metadata.schema import normalise_token
+
+ENV_MODELS_DIR = "HISTOAI_MODELS_DIR"
+REGISTRY_PREFIX = "registry:"
+_VERSION = re.compile(r"^v(\d{3,})$")
+
+
+def default_models_dir() -> Path:
+    return Path(os.environ.get(ENV_MODELS_DIR, "models")).expanduser()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+@dataclass(frozen=True)
+class ModelVersion:
+    stain: str
+    organ: str
+    version: str
+    path: Path  # version directory
+    info: dict[str, Any]
+
+    @property
+    def ref(self) -> str:
+        return f"{self.stain}/{self.organ}/{self.version}"
+
+    @property
+    def weights(self) -> Path:
+        return self.path / self.info["weights_file"]
+
+    def verify(self) -> None:
+        """Raise if the weights file was changed after registration."""
+        actual = sha256_file(self.weights)
+        if actual != self.info["weights_sha256"]:
+            raise ValueError(f"{self.ref}: weights checksum mismatch (file modified after registration)")
+
+
+class ModelRegistry:
+    def __init__(self, root: Path | None = None) -> None:
+        self.root = Path(root) if root is not None else default_models_dir()
+
+    def _dir(self, stain: str, organ: str) -> Path:
+        return self.root / normalise_token(stain) / normalise_token(organ)
+
+    def versions(self, stain: str, organ: str) -> list[ModelVersion]:
+        d = self._dir(stain, organ)
+        if not d.is_dir():
+            return []
+        out = []
+        for v in sorted((p for p in d.iterdir() if _VERSION.match(p.name)), key=lambda p: int(p.name[1:])):
+            meta = v / "model.json"
+            if meta.exists():
+                out.append(ModelVersion(normalise_token(stain), normalise_token(organ), v.name, v,
+                                        json.loads(meta.read_text())))
+        return out
+
+    def all(self) -> list[ModelVersion]:
+        if not self.root.is_dir():
+            return []
+        return [mv for s in sorted(self.root.iterdir()) if s.is_dir()
+                for o in sorted(s.iterdir()) if o.is_dir() for mv in self.versions(s.name, o.name)]
+
+    def next_version(self, stain: str, organ: str) -> str:
+        d = self._dir(stain, organ)
+        nums = [int(m.group(1)) for p in (d.iterdir() if d.is_dir() else []) if (m := _VERSION.match(p.name))]
+        return f"v{max(nums, default=0) + 1:03d}"
+
+    def register(self, stain: str, organ: str, weights: Path, info: dict[str, Any],
+                 *, move: bool = True) -> ModelVersion:
+        """Copy/move ``weights`` into a new version directory and write ``model.json``."""
+        version = self.next_version(stain, organ)
+        vdir = self._dir(stain, organ) / version
+        vdir.mkdir(parents=True, exist_ok=False)
+        target = vdir / weights.name
+        (shutil.move if move else shutil.copy2)(str(weights), target)
+        meta = {
+            "ref": f"{normalise_token(stain)}/{normalise_token(organ)}/{version}",
+            "created_utc": datetime.now(UTC).isoformat(),
+            "histoai_version": histoai.__version__,
+            "packages": {k: v for k, v in package_versions().items() if k in {"torch", "cellpose", "numpy"}},
+            **info,
+            "weights_file": target.name,
+            "weights_sha256": sha256_file(target),
+        }
+        (vdir / "model.json").write_text(json.dumps(meta, indent=2, default=str))
+        return ModelVersion(normalise_token(stain), normalise_token(organ), version, vdir, meta)
+
+    def update_info(self, mv: ModelVersion, **extra: Any) -> ModelVersion:
+        """Add fields (e.g. evaluation metrics) to a version's model.json."""
+        info = {**mv.info, **extra}
+        (mv.path / "model.json").write_text(json.dumps(info, indent=2, default=str))
+        return ModelVersion(mv.stain, mv.organ, mv.version, mv.path, info)
+
+    def resolve(self, ref: str) -> ModelVersion:
+        """``stain/organ/vNNN`` or ``stain/organ/latest`` (optionally prefixed ``registry:``)."""
+        ref = ref.removeprefix(REGISTRY_PREFIX)
+        parts = ref.strip("/").split("/")
+        if len(parts) != 3:
+            raise ValueError(f"Model reference {ref!r} must look like wga_ib4/heart/v001 or wga_ib4/heart/latest")
+        stain, organ, version = parts
+        versions = self.versions(stain, organ)
+        if not versions:
+            raise KeyError(f"No registered models for {stain}/{organ} in {self.root}")
+        if version == "latest":
+            return versions[-1]
+        for mv in versions:
+            if mv.version == version:
+                return mv
+        raise KeyError(f"{ref} not found; available: {[m.version for m in versions]}")
+
+
+def is_registry_ref(value: str) -> bool:
+    return value.startswith(REGISTRY_PREFIX) or bool(re.match(r"^[a-z0-9_]+/[a-z0-9_]+/(v\d{3,}|latest)$", value))

@@ -1,17 +1,18 @@
 # HistoAI
 
 Reproducible histology quantification for the HFpEF Musclin-axis project (Heart, Quad,
-Adipose) from Leica LAS X `.lif` files. **Phases 1–3 done: I/O + metadata, tiling engine + WGA/IB4, Sirius Red fibrosis.**
+Adipose) from Leica LAS X `.lif` files. **Phases 1–4 done: I/O + metadata, tiling engine + WGA/IB4, Sirius Red fibrosis, HITL review + Cellpose fine-tuning.**
 
-Roadmap: 1 I/O + metadata ✓ · 2 core engine + WGA/IB4 ✓ · 3 Sirius Red ✓ · 4 Napari HITL (next) ·
-5 animal-level aggregation + extension.
+Roadmap: 1 I/O + metadata ✓ · 2 core engine + WGA/IB4 ✓ · 3 Sirius Red ✓ · 4 Napari HITL ✓ ·
+5 animal-level aggregation + extension (next).
 
 ## Install (macOS Apple Silicon, Python 3.12)
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[lif,dev]"        # [lif] = bioio + bioio-lif + readlif
-pytest                             # 49 tests, ~1 min
+pip install -e ".[ml,gui]"         # optional: Cellpose + torch (MPS), Napari review widgets
+pytest                             # headless; live Napari/Cellpose tests run only if installed
 ```
 
 ## Use
@@ -169,6 +170,53 @@ them. Lab fallback: within ~25 %, also under hue shifts; HSV fallback: within ~2
 hue shifts (fixed red hue band). Colour-only methods cannot correct over-staining.
 Performance: a 6144² RGB section (3 x 3 mm at 0.5 µm/px, 12 vessels) ran in 17 s at 1.55 GB peak RSS (CPU).
 
+## Phase 4: human-in-the-loop review, ROI masks, Cellpose fine-tuning
+
+```bash
+# 1. sample crops (with the baseline masks) from a run, reusing its exact parameters
+histoai hitl export-crops sheet.csv --run /Volumes/LabSSD/histoai/wga_run1 --out hitl/crops \
+    --per-section 3 --crop-um 200
+# 2. correct them in Napari (needs [gui]): edit "corrected (edit me)", "Save corrected + next"
+histoai hitl review hitl/crops
+# 3. corrected crops -> dataset with animal-level train/val split (re-run as you correct more)
+histoai hitl import hitl/crops --dataset hitl/dataset --val-fraction 0.25 --seed 0
+# 4. fine-tune Cellpose (MPS on Apple Silicon) -> models/wga_ib4/heart/v001/
+histoai hitl train hitl/dataset --config configs/hitl_train.yaml
+# 5. benchmark on held-out animals vs the baseline(s): F1 / IoU / CSA error + comparison PNGs
+histoai hitl eval hitl/dataset --model wga_ib4/heart/v001 --baseline classical --baseline cyto3 --out hitl/eval_v001
+histoai hitl models
+# 6. use it
+histoai analyze sheet.csv --out ... --model wga_ib4/heart/latest   # snapshot pins the resolved version
+
+# Sirius Red ROI masks: paint 1 = perivascular, 2 = exclude; saves roi_masks/*.png + updates the sheet
+histoai hitl roi sheet.csv --stain sirius_red
+```
+
+* **Crops** (`hitl/crops.py`): spread over each section (non-overlapping grid, seeded per section
+  so re-exports are identical), only where the baseline finds ≥ `min_objects`; thresholds are
+  calibrated on the whole section exactly as in `analyze`. Each crop: `image.tif` (all channels,
+  raw dtype), `pred_labels.tif`, `meta.json` (animal, genotype, condition, section, position,
+  µm/px, predictor), and after review `corrected_labels.tif`.
+* **Dataset** (`hitl/dataset.py`): the split unit is the animal, never a crop or section. A new
+  animal's split comes from a seeded hash and is then stored in `dataset.json`, so adding animals
+  later never moves old ones (no leakage). Masks are validated (shape, integer) and relabelled.
+  Cellpose file naming (`*_img.tif` / `*_masks.tif`). `--masks DIR` imports masks corrected elsewhere.
+* **Training** (`hitl/train.py`, `hitl/cellpose_backend.py`): Cellpose 3 or 4 API, base model =
+  built-in, registry version or file; device via `select_device` (MPS / CUDA / CPU).
+* **Registry** (`hitl/registry.py`): `models/<stain>/<organ>/vNNN/` with weights + `model.json`
+  (training config, dataset fingerprint and train/val animals, losses, device, package versions,
+  weights SHA-256, later evaluation results). Versions are never overwritten; the checksum is
+  verified on every load. `HISTOAI_MODELS_DIR` / `--models-dir` move it to an external drive.
+* **Evaluation** (`hitl/evaluate.py`, `hitl/metrics.py`): one-to-one Hungarian matching at IoU ≥ 0.5;
+  precision, recall, F1 (pooled over crops), mean matched IoU, foreground IoU, mean-area (CSA) error.
+  `compare_<crop>.png`: raw | corrected (orange = missed) | each model (green = matched, red = false positive).
+* **Napari** (`hitl/napari_widget.py`): dock widgets only wire layers and buttons to the headless
+  `CropReviewSession` / `RoiSession`, so all logic is tested without a GUI.
+* **Tests** (`tests/test_hitl.py`): crop export → simulated correction (ground-truth labels) →
+  split → fake Cellpose fine-tune (`tests/fake_cellpose.py` stands in for torch + cellpose) →
+  registry → eval → `analyze --model`, and the ROI mask round-trip into Sirius Red. Live Napari
+  and real-Cellpose tests are skipped unless those packages are installed.
+
 ## Synthetic fixtures
 
 Per section (default 2048² px at 0.5 µm/px ≈ 1 mm²): a cross-sectional region of polygonal
@@ -225,3 +273,13 @@ histoai inspect FILE.lif --reader readlif --out lif_check_readlif/
      lumens/ventricle are excluded (`tissue.vessel_max_lumen_um2`). Capillaries are filled on purpose.
    * Draw ROI masks (`roi_mask`, code 2) for folds, valves, epicardial fat and big perivascular
      regions the automatic zone misses.
+9. **Phase 4 on the Mac** (not runnable in the cloud build):
+   * `pip install -e ".[ml,gui]"`, then `pytest tests/test_hitl.py`: the 2 live tests (Napari
+     widgets, real Cellpose) must pass, not skip.
+   * `histoai hitl review` / `histoai hitl roi`: check painting, saving and that the sheet is updated.
+   * `histoai hitl train`: check `model.json` says `"device": {"name": "mps"}`; lower `batch_size` if
+     MPS runs out of memory. Cellpose 4 (`cpsam`) wants `learning_rate` ~1e-5.
+   * Classical baseline on synthetic crops: F1 0.84–0.98 on cross-sectional crops, but it merges
+     longitudinal fibres (F1 ≈ 0 on longitudinal crops). These are excluded from CSA by the shape
+     filters; correct a few if you want a model that handles them.
+

@@ -1,0 +1,16 @@
+# Cellpose fine-tuning config for `histoai hitl train DATASET --config configs/hitl_train.yaml`.
+# Unknown keys are rejected. Weights + this config + metrics are stored under
+# models/<stain>/<organ>/<version>/ (HISTOAI_MODELS_DIR or --models-dir to put them elsewhere).
+stain: wga_ib4
+organ: heart
+channel: WGA            # image channel the model sees
+base_model: cyto3       # built-in, registry ref (wga_ib4/heart/v001) or weights file
+epochs: 100
+learning_rate: 0.1      # cellpose 3 (SGD). For cellpose 4 (cpsam, AdamW) use ~0.00001
+weight_decay: 0.0001
+batch_size: 8           # lower to 2-4 on a 16 GB Mac if MPS runs out of memory
+min_train_masks: 5
+diameter_um: 18.0       # stored with the model; analyze uses it for this model
+device: auto            # auto | mps | cuda | cpu
+seed: 0
+notes: ""

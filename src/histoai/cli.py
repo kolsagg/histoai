@@ -24,6 +24,9 @@ app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="HistoAI: reproducible histology quantification.")
 sheet_app = typer.Typer(no_args_is_help=True, help="Sample sheet tools.")
 app.add_typer(sheet_app, name="sheet")
+from histoai.hitl.cli import hitl_app  # noqa: E402
+
+app.add_typer(hitl_app, name="hitl")
 
 log = logging.getLogger("histoai")
 
@@ -208,6 +211,10 @@ def analyze(
     out: Annotated[Path | None, typer.Option(help="Output dir (else HISTOAI_OUTPUT_DIR / settings)")] = None,
     params: Annotated[Path | None, typer.Option(help="Plugin parameter YAML/JSON (partial is fine)")] = None,
     backend: Annotated[str | None, typer.Option(help="Override segmentation backend: classical | cellpose")] = None,
+    model: Annotated[str | None, typer.Option(
+        help="Cellpose model: registry ref (wga_ib4/heart/v002, .../latest), built-in name or weights file. "
+        "Implies --backend cellpose")] = None,
+    models_dir: Annotated[Path | None, typer.Option(help="Model registry root (else HISTOAI_MODELS_DIR, ./models)")] = None,
     animal: Annotated[list[str] | None, typer.Option(help="Only these animal IDs (repeatable)")] = None,
     reader: ReaderOpt = "auto",
     workers: Annotated[int, typer.Option(help="dask threads for reading")] = 4,
@@ -234,9 +241,21 @@ def analyze(
     from histoai.plugins import get_plugin
 
     fields = get_plugin(stain).Params.model_fields
-    if backend and "segmentation" not in fields:
-        typer.echo(f"--backend does not apply to the {stain} plugin", err=True)
+    if (backend or model) and "segmentation" not in fields:
+        typer.echo(f"--backend/--model do not apply to the {stain} plugin", err=True)
         raise typer.Exit(2)
+    if model:
+        from histoai.hitl.registry import ENV_MODELS_DIR, ModelRegistry, is_registry_ref
+
+        if models_dir:
+            os.environ[ENV_MODELS_DIR] = str(models_dir)
+        if is_registry_ref(model):
+            try:
+                model = "registry:" + ModelRegistry().resolve(model).ref  # pin "latest" in the snapshot
+            except (KeyError, ValueError) as e:
+                typer.echo(str(e), err=True)
+                raise typer.Exit(2) from e
+        p.setdefault("segmentation", {}).update({"backend": "cellpose", "cellpose_model": model})
     if settings.device != "auto" and "device" in fields:
         p.setdefault("device", settings.device)
     s = SampleSheet.load(sheet)

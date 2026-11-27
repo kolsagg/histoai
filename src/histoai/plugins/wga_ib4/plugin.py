@@ -19,6 +19,7 @@ area, so partial cells at the image border do not bias it.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +145,37 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         if s.backend == "cellpose":
             return CellposeCardiomyocyteSegmenter(s, px, idx, device)
         return ClassicalCardiomyocyteSegmenter(s, px, idx)
+
+    hitl_target = "cells"
+
+    def hitl_predictor(self, image: da.Array, info: SeriesInfo,
+                       sample: SampleRecord) -> tuple[Callable[[np.ndarray], np.ndarray], dict[str, Any]]:
+        self.check(info, sample)
+        p = self.params
+        px = info.pixel_size.x_um
+        img = image[:, 0] if image.shape[1] == 1 else image.max(axis=1)
+        grid = TileGrid(img.shape[-2:], p.tiling.tile_px, 0)
+        seg = self._segmenter(px, info.channel_index(self.channel_names()["WGA"]), select_device(p.device).name)
+        seg.calibrate([read_tile(img, t) for t in grid.sample(p.tiling.calibration_tiles)])
+        return seg, seg.describe()
+
+    @classmethod
+    def hitl_crop_predictor(cls, model: str, channels: list[str], pixel_um: float,
+                            params: dict[str, Any] | None = None) -> tuple[Callable[[np.ndarray], np.ndarray], dict[str, Any]]:
+        """``model`` = ``classical`` (thresholds calibrated on each crop) or any Cellpose model
+        spec (built-in name, registry reference, weights file)."""
+        p = WgaIb4Params.model_validate(params or {})
+        seg_p = p.segmentation.model_copy(update={"backend": "classical"} if model == "classical"
+                                          else {"backend": "cellpose", "cellpose_model": model})
+        plugin = cls(p.model_copy(update={"segmentation": seg_p}))
+        idx = [c.lower() for c in channels].index(p.wga_channel.lower())
+        seg = plugin._segmenter(pixel_um, idx, select_device(p.device).name)
+
+        def predict(crop: np.ndarray) -> np.ndarray:
+            seg.calibrate([crop])
+            return seg(crop)
+
+        return predict, {"model": model, **seg.describe()}
 
     def analyze(self, image: da.Array, info: SeriesInfo, sample: SampleRecord,
                 out_dir: Path) -> AnalysisResult:

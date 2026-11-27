@@ -137,41 +137,36 @@ class ClassicalCardiomyocyteSegmenter:
 
 
 class CellposeCardiomyocyteSegmenter:
-    """Cellpose on the WGA channel. UNVERIFIED on real data (pretrained 'cyto' models expect
-    cytoplasm; fine-tune on Napari-corrected labels in Phase 4 if needed)."""
+    """Cellpose on the WGA channel. ``cellpose_model`` is a built-in name (UNVERIFIED on real
+    WGA: pretrained models expect cytoplasm), a registry reference such as
+    ``wga_ib4/heart/v002`` (fine-tuned with ``histoai hitl train``) or a weights file."""
 
     def __init__(self, p: WgaSegmentationParams, pixel_um: float, wga_index: int,
                  device: str) -> None:
-        try:
-            import torch
-            from cellpose import models
-        except ImportError as e:
-            raise PluginError("Cellpose backend needs `pip install -e .[ml]`") from e
+        from histoai.hitl import cellpose_backend as cb
+
         self.p, self.px, self.c, self.device = p, pixel_um, wga_index, device
-        dev = torch.device(device)
-        try:  # cellpose 3.x
-            self.model = models.CellposeModel(gpu=device != "cpu", device=dev,
-                                              model_type=p.cellpose_model)
-        except TypeError:  # cellpose >= 4
-            self.model = models.CellposeModel(gpu=device != "cpu", device=dev,
-                                              pretrained_model=p.cellpose_model)
+        try:
+            self.resolved = cb.resolve_model(p.cellpose_model)
+            self.model = cb.load_model(self.resolved, device)
+        except cb.CellposeUnavailable as e:
+            raise PluginError(str(e)) from e
+        # a fine-tuned model is used at the diameter it was trained for
+        self.diameter_um = float(self.resolved.info.get("diameter_um") or p.cellpose_diameter_um)
 
     def calibrate(self, tiles: list[np.ndarray]) -> None:
         return None
 
     def __call__(self, data: np.ndarray) -> np.ndarray:
-        img = data[self.c].astype(np.float32)
-        kw: dict[str, Any] = {"diameter": self.p.cellpose_diameter_um / self.px,
-                              "flow_threshold": self.p.cellpose_flow_threshold,
-                              "cellprob_threshold": self.p.cellpose_cellprob_threshold}
-        try:
-            masks = self.model.eval(img, channels=[0, 0], **kw)[0]
-        except TypeError:
-            masks = self.model.eval(img, **kw)[0]
-        return np.asarray(masks, dtype=np.int32)
+        from histoai.hitl import cellpose_backend as cb
+
+        return cb.predict(self.model, data[self.c], diameter_px=self.diameter_um / self.px,
+                          flow_threshold=self.p.cellpose_flow_threshold,
+                          cellprob_threshold=self.p.cellpose_cellprob_threshold)
 
     def describe(self) -> dict[str, Any]:
-        return {"backend": "cellpose", "model": self.p.cellpose_model, "device": self.device}
+        return {"backend": "cellpose", "device": self.device, "diameter_um": self.diameter_um,
+                **self.resolved.describe()}
 
 
 def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
