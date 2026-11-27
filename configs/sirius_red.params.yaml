@@ -1,0 +1,54 @@
+# Sirius Red (picrosirius, brightfield RGB) plugin parameters (defaults).
+# Pass a partial copy with: histoai analyze SHEET --stain sirius_red --params this.yaml
+# Sizes in µm / µm². Unknown keys are rejected.
+# To verify on real slides: stain vectors (stain.sirius_vector / counter_vector, or a
+# `histoai stain-reference` YAML in normalization.reference), collagen.threshold,
+# tissue.vessel_max_lumen_um2 and regions.perivascular_width_um.
+background:
+  rgb: auto
+  glass_od_max: 0.25
+  min_glass_fraction: 0.002
+tissue:
+  od_threshold: otsu
+  od_threshold_range:
+  - 0.05
+  - 0.25
+  smooth_um: 0.5
+  open_um: 1.5
+  min_tissue_um2: 5000.0
+  fill_holes_um2: 150.0
+  vessel_max_lumen_um2: 20000.0
+  max_render_px: 4096
+stain:
+  counterstain: picric
+  sirius_vector: null
+  counter_vector: null
+  estimate: macenko
+  macenko_od_min: 0.15
+  macenko_alpha: 1.0
+  max_deviation_deg: 25.0
+normalization:
+  method: collagen_reference
+  reference: null
+  reference_level: 1.2
+  min_sirius: 0.15
+  scale_limits:
+  - 0.33
+  - 3.0
+collagen:
+  method: deconvolution
+  threshold: 0.4
+  adaptive_threshold: otsu_midpoint
+  hsv_hue_range:
+  - 320.0
+  - 20.0
+regions:
+  auto_perivascular: true
+  perivascular_width_um: 50.0
+  roi_mask_mode: add
+tiling:
+  tile_px: 2048
+  calibration_tiles: 4
+qc:
+  overview_max_px: 1600
+  crop_px: 1024

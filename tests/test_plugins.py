@@ -21,7 +21,7 @@ def test_registry_lookup() -> None:
     assert get_plugin("WGA + IB4") is WgaIb4Analyzer
     assert "wga_ib4" in available_plugins()
     with pytest.raises(KeyError, match="No plugin"):
-        get_plugin("sirius_red")
+        get_plugin("masson_trichrome")
     register_plugin(WgaIb4Analyzer)  # idempotent
 
     class Clash(WgaIb4Analyzer):

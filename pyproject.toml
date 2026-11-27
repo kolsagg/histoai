@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "histoai"
-version = "0.2.0"
+version = "0.3.0"
 description = "Reproducible bioimage analysis for HFpEF mouse histology (Leica .lif; Heart / Quad / Adipose)."
 readme = "README.md"
 requires-python = ">=3.11"

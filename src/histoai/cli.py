@@ -1,4 +1,4 @@
-"""Command-line interface: ``histoai inspect | convert | fixtures | sheet | device``."""
+"""Command-line interface: ``histoai inspect | convert | analyze | fixtures | stain-reference | sheet | device``."""
 
 from __future__ import annotations
 
@@ -195,6 +195,12 @@ def convert(
 
 
 # --------------------------------------------------------------------------- analyze
+REPORT_KEYS = {
+    "wga_ib4": ("n_cm_accepted", "csa_um2_mean", "capillary_density_per_mm2", "capillary_to_cm_ratio"),
+    "sirius_red": ("tissue_area_mm2", "fibrosis_pct", "interstitial_fibrosis_pct", "perivascular_fibrosis_pct"),
+}
+
+
 @app.command()
 def analyze(
     sheet: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Sample sheet")],
@@ -225,7 +231,13 @@ def analyze(
     p = p or {}
     if backend:
         p.setdefault("segmentation", {})["backend"] = backend
-    if settings.device != "auto":
+    from histoai.plugins import get_plugin
+
+    fields = get_plugin(stain).Params.model_fields
+    if backend and "segmentation" not in fields:
+        typer.echo(f"--backend does not apply to the {stain} plugin", err=True)
+        raise typer.Exit(2)
+    if settings.device != "auto" and "device" in fields:
         p.setdefault("device", settings.device)
     s = SampleSheet.load(sheet)
     if missing := s.missing_files():
@@ -233,7 +245,7 @@ def analyze(
         raise typer.Exit(2)
 
     def report(sample, summ) -> None:  # noqa: ANN001
-        keys = ("n_cm_accepted", "csa_um2_mean", "capillary_density_per_mm2", "capillary_to_cm_ratio")
+        keys = REPORT_KEYS.get(stain, ())
         vals = "  ".join(f"{k}={summ.get(k, float('nan')):.3g}" for k in keys)
         typer.echo(f"{sample.animal_id}/{sample.section_id}: {vals}  ({summ['runtime_s']}s)")
 
@@ -260,31 +272,77 @@ def plugins() -> None:
 @app.command()
 def fixtures(
     out: Annotated[Path, typer.Argument(help="Directory for the synthetic study")],
+    stain: Annotated[str, typer.Option(help="wga_ib4 (fluorescence) | sirius_red (brightfield RGB)")] = "wga_ib4",
     animals_per_group: int = 3,
     sections: Annotated[int, typer.Option(help="Sections per animal")] = 2,
     size: Annotated[int, typer.Option(help="Section edge in px")] = 2048,
     pixel_size_um: float = 0.5,
-    dapi: bool = True,
+    dapi: Annotated[bool, typer.Option(help="wga_ib4 only")] = True,
     lut_names: Annotated[bool, typer.Option(
-        help="Name channels Green/Red/Gray like LAS X often does")] = False,
-    bit_depth: Annotated[int, typer.Option(help="12 or 16")] = 16,
+        help="wga_ib4 only: name channels Green/Red/Gray like LAS X often does")] = False,
+    bit_depth: Annotated[int, typer.Option(help="wga_ib4 only: 12 or 16")] = 16,
+    counterstain: Annotated[str, typer.Option(help="sirius_red only: picric | fast_green")] = "picric",
+    batch_strength: Annotated[float, typer.Option(
+        help="sirius_red only: slide-to-slide colour/intensity variation (0 = none)")] = 1.0,
     seed: int = 0,
 ) -> None:
-    """Generate synthetic WGA/IB4(/DAPI) heart sections with ground truth + a sample sheet."""
-    from histoai.fixtures import SectionParams, write_fixture_set
+    """Generate a synthetic study with ground truth + a sample sheet: WGA/IB4(/DAPI)
+    fluorescence or Sirius Red brightfield heart sections."""
+    params: dict = {"stain": stain, "animals_per_group": animals_per_group, "sections": sections,
+                    "size": size, "pixel_size_um": pixel_size_um, "seed": seed}
+    if stain == "wga_ib4":
+        from histoai.fixtures import SectionParams, write_fixture_set
 
-    base = SectionParams(height_px=size, width_px=size, pixel_size_um=pixel_size_um,
-                         include_dapi=dapi, bit_depth=bit_depth)
-    sheet = write_fixture_set(out, animals_per_group=animals_per_group,
-                              sections_per_animal=sections, base=base,
-                              channel_naming="lut" if lut_names else "target", seed=seed)
-    rec = RunRecord(command="fixtures", parameters={
-        "animals_per_group": animals_per_group, "sections": sections, "size": size,
-        "pixel_size_um": pixel_size_um, "dapi": dapi, "lut_names": lut_names,
-        "bit_depth": bit_depth, "seed": seed})
+        base = SectionParams(height_px=size, width_px=size, pixel_size_um=pixel_size_um,
+                             include_dapi=dapi, bit_depth=bit_depth)
+        sheet = write_fixture_set(out, animals_per_group=animals_per_group,
+                                  sections_per_animal=sections, base=base,
+                                  channel_naming="lut" if lut_names else "target", seed=seed)
+        params |= {"dapi": dapi, "lut_names": lut_names, "bit_depth": bit_depth}
+    elif stain == "sirius_red":
+        from histoai.fixtures.sirius_red import SiriusParams, write_sirius_fixture_set
+
+        sp = SiriusParams(height_px=size, width_px=size, pixel_size_um=pixel_size_um, counterstain=counterstain)
+        sheet = write_sirius_fixture_set(out, animals_per_group=animals_per_group, sections_per_animal=sections,
+                                         base=sp, batch_strength=batch_strength, seed=seed)
+        params |= {"counterstain": counterstain, "batch_strength": batch_strength}
+    else:
+        typer.echo(f"No fixture generator for stain {stain!r} (wga_ib4 | sirius_red)", err=True)
+        raise typer.Exit(2)
+    rec = RunRecord(command="fixtures", parameters=params)
     rec.outputs.append(str(sheet))
     rec.write(out / "_runs")
     typer.echo(f"Synthetic study written to {out} (sample sheet: {sheet})")
+
+
+@app.command("stain-reference")
+def stain_reference(
+    image: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Well-stained PSR section")],
+    out: Annotated[Path, typer.Option(help="Reference YAML to write")] = Path("sirius_reference.yaml"),
+    series: Annotated[str | None, typer.Option(help="Series name or index")] = None,
+    params: Annotated[Path | None, typer.Option(help="sirius_red parameter YAML")] = None,
+    organ: str = "heart",
+    reader: ReaderOpt = "auto",
+    verbose: Annotated[bool, typer.Option("-v")] = False,
+) -> None:
+    """Build a Sirius Red stain-normalisation reference (stain vectors + collagen level) from
+    one well-stained section. Use it with ``normalization: {reference: <yaml>}``."""
+    import yaml
+
+    from histoai.metadata import SampleRecord
+    from histoai.plugins.sirius_red import SiriusRedParams, build_reference
+
+    _setup(verbose, None)
+    p = SiriusRedParams.model_validate(yaml.safe_load(params.read_text()) or {}) if params else None
+    sample = SampleRecord(animal_id="reference", genotype="na", condition="na", organ=organ,
+                          stain="sirius_red", section_id="reference", file=image, series=series)
+    with open_image(image, reader=reader) as r:
+        info = r.get_series(sample.series_selector)
+        ref = build_reference(r.get_dask(sample.series_selector), info, sample,
+                              out.parent / f"{out.stem}_qc", params=p)
+    out.write_text(yaml.safe_dump(ref, sort_keys=False))
+    typer.echo(f"Reference written to {out}: collagen level {ref['reference_level']}, "
+               f"sirius vector {ref['sirius_vector']}")
 
 
 # --------------------------------------------------------------------------- sheet / device

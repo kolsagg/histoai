@@ -129,6 +129,11 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
     supported_organs = (Organ.HEART,)
     Params = WgaIb4Params
     params: WgaIb4Params
+    ratio_metrics = {
+        "capillary_to_cm_ratio": ("n_capillaries_in_roi", "n_cm_in_roi", 1.0),
+        "capillary_density_per_mm2": ("n_capillaries_in_roi", "roi_area_mm2", 1.0),
+        "cm_density_per_mm2": ("n_cm_in_roi", "roi_area_mm2", 1.0),
+    }
 
     def channel_names(self) -> dict[str, str]:
         p = self.params

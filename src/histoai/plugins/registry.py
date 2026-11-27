@@ -24,7 +24,7 @@ def _load() -> None:
     if _loaded:
         return
     _loaded = True
-    from histoai.plugins import wga_ib4  # noqa: F401  (built-in)
+    from histoai.plugins import sirius_red, wga_ib4  # noqa: F401  (built-in)
 
     for ep in entry_points(group="histoai.plugins"):
         register_plugin(ep.load())

@@ -3,6 +3,7 @@
 Output layout (``out_dir``)::
 
     sections.csv / sections.parquet          one row per section (section-level metrics)
+    animals.csv / animals.parquet            one row per animal (mean of sections + pooled ratios)
     params_<stain>.json                       exact plugin parameters used
     _runs/analyze_run_<UTC>.json              provenance (versions, inputs, notes)
     <animal>/<organ>_<stain>_<section>/
@@ -25,6 +26,7 @@ from typing import Any
 
 import pandas as pd
 
+from histoai.aggregate import aggregate_animals
 from histoai.core.provenance import RunRecord
 from histoai.io import ChannelMapper, open_image
 from histoai.metadata.schema import SampleRecord, SampleSheet
@@ -108,5 +110,7 @@ def analyze_sheet(
 
     sections = pd.DataFrame(rows)
     rec.outputs += [str(p) for p in write_table(sections, out_dir / "sections")]
+    animals_df = aggregate_animals(sections, plugin_cls.ratio_metrics)
+    rec.outputs += [str(p) for p in write_table(animals_df, out_dir / "animals")]
     rec.write(out_dir / "_runs")
     return sections

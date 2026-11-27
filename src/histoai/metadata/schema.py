@@ -63,6 +63,9 @@ class SampleRecord(BaseModel):
         description="Canonical channel names in acquisition order, e.g. WGA,IB4,DAPI. "
         "Overrides name-based matching when Leica channel names are just LUT colours.",
     )
+    roi_mask: Path | None = Field(
+        default=None, description="Optional label image (any resolution, same aspect ratio): "
+        "1 = perivascular region, 2 = exclude (folds, artefacts). Used by region-aware plugins.")
     pixel_size_um: float | None = Field(
         default=None, gt=0, description="Manual calibration override; recorded as such."
     )
@@ -153,6 +156,8 @@ class SampleSheet(BaseModel):
         for s in sheet.samples:
             if not s.file.is_absolute():
                 s.file = (path.parent / s.file).resolve()
+            if s.roi_mask is not None and not s.roi_mask.is_absolute():
+                s.roi_mask = (path.parent / s.roi_mask).resolve()
         return sheet
 
     def to_frame(self) -> pd.DataFrame:
@@ -178,4 +183,5 @@ class SampleSheet(BaseModel):
         return out
 
     def missing_files(self) -> list[Path]:
-        return sorted({s.file for s in self.samples if not s.file.exists()})
+        files = {s.file for s in self.samples} | {s.roi_mask for s in self.samples if s.roi_mask}
+        return sorted(f for f in files if not f.exists())

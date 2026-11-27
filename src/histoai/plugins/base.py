@@ -45,6 +45,10 @@ class BaseStainAnalyzer(ABC):
     optional_channels: ClassVar[tuple[str, ...]] = ()
     supported_organs: ClassVar[tuple[Organ, ...]]
     Params: ClassVar[type[BaseModel]]
+    ratio_metrics: ClassVar[dict[str, tuple[str, str, float]]] = {}
+    """Section metrics that are ratios: name -> (numerator, denominator, factor). Animal-level
+    aggregation reports them both as the mean of section values and pooled
+    (factor * sum(numerator) / sum(denominator))."""
 
     def __init__(self, params: BaseModel | dict[str, Any] | None = None) -> None:
         if params is None:

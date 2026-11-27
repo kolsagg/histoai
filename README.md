@@ -1,9 +1,9 @@
 # HistoAI
 
 Reproducible histology quantification for the HFpEF Musclin-axis project (Heart, Quad,
-Adipose) from Leica LAS X `.lif` files. **Phases 1–2 done: I/O + metadata, tiling engine + WGA/IB4.**
+Adipose) from Leica LAS X `.lif` files. **Phases 1–3 done: I/O + metadata, tiling engine + WGA/IB4, Sirius Red fibrosis.**
 
-Roadmap: 1 I/O + metadata ✓ · 2 core engine + WGA/IB4 ✓ · 3 Sirius Red (next) · 4 Napari HITL ·
+Roadmap: 1 I/O + metadata ✓ · 2 core engine + WGA/IB4 ✓ · 3 Sirius Red ✓ · 4 Napari HITL (next) ·
 5 animal-level aggregation + extension.
 
 ## Install (macOS Apple Silicon, Python 3.12)
@@ -37,6 +37,12 @@ histoai plugins
 histoai analyze ~/histoai_fixtures/sample_sheet.csv --out /Volumes/LabSSD/histoai/wga_run1
 histoai analyze sheet.csv --out ... --params configs/wga_ib4.params.yaml   # partial YAML is fine
 histoai analyze sheet.csv --out ... --backend cellpose                     # needs pip install -e ".[ml]"
+
+# 5. Sirius Red fibrosis (brightfield RGB): total, interstitial and perivascular fibrosis %
+histoai fixtures ~/histoai_psr --stain sirius_red          # synthetic PSR study with ground truth
+histoai analyze ~/histoai_psr/sample_sheet.csv --stain sirius_red --out /Volumes/LabSSD/histoai/psr_run1
+histoai stain-reference best_section.ome.tif --out psr_ref.yaml   # optional normalisation target
+histoai analyze sheet.csv --stain sirius_red --params configs/sirius_red.params.yaml --out ...
 ```
 
 Every command that writes something also writes a run record (`*_run_<UTC>.json`: parameters,
@@ -122,6 +128,47 @@ longitudinal myocytes are accepted. The HFpEF vs Chow difference shows at the an
 Short fibre fragments at the region boundary are round and can pass the filters, the same
 as in real tissue.
 
+## Phase 3: Sirius Red fibrosis plugin
+
+**Pipeline** (`plugins/sirius_red/`, colour maths in `core/color.py`):
+
+1. **Masks at reduced resolution** (≤ 4096 px on the long side, read once with a lazy block mean):
+   - glass RGB estimated from the slide (illumination/white balance per section);
+   - tissue = smoothed optical density above an Otsu threshold (capped at 0.25);
+   - holes inside tissue: ≤ 150 µm² are tissue (cracks), up to 20,000 µm² are **vessel lumens**,
+     larger ones (ventricle) are excluded without a perivascular zone;
+   - **perivascular zone** = tissue within 50 µm of a vessel lumen (each zone pixel is assigned
+     to its nearest vessel); the rest is **interstitial**.
+2. **Stain model** from full-resolution calibration tiles: Macenko stain vectors (rejected and
+   replaced by the reference vectors if they deviate > 25°), colour deconvolution against
+   Sirius Red + picric acid (or fast green), then **normalisation**: the section's typical
+   collagen intensity is scaled to a reference level (default, or a `stain-reference` YAML).
+3. **Full-resolution pass**, tile by tile (pixel-wise, so tiling cannot change the result):
+   collagen = normalised Sirius Red concentration > 0.4 inside tissue. Fallbacks:
+   `collagen.method: lab` (CIELAB hue angle) or `hsv` (saturation of red-hue pixels), both with an
+   adaptive Otsu-midpoint threshold.
+4. **Optional ROI mask** per section (sample sheet column `roi_mask`, any resolution, same aspect
+   ratio): 1 = perivascular, 2 = exclude (folds, tears, valves). `regions.roi_mask_mode: add`
+   combines it with the automatic zones, `replace` uses only the drawn zones.
+
+**Outputs** per section: `summary.json` with tissue / collagen area (mm²) and fibrosis % for the
+whole section, interstitial and perivascular compartments; `regions.*`; `vessels.*` (lumen area,
+zone collagen, perivascular fibrosis %, collagen/lumen ratio per vessel); QC overlays. Run level:
+`sections.*`, **`animals.*`** (mean and between-section SD per animal, plus `*_pooled` ratios =
+Σ collagen / Σ tissue, i.e. area-weighted), `params_sirius_red.json`, `_runs/*.json`.
+`animals.csv` is also written for WGA/IB4 now.
+
+**QC colours**: blue = tissue outline, green = interstitial collagen, yellow = perivascular
+collagen, magenta tint = perivascular zone, cyan = lumens (excluded), dark grey = user-excluded.
+
+**Accuracy vs synthetic ground truth** (`tests/test_sirius_red.py`, 1536² sections with random
+slide batches): tissue area within 0.5 %, total fibrosis within ~1–2 %, interstitial within
+~2–3 %, perivascular within ~3–6 %, every vessel found. Staining intensity × 0.55 or × 1.6: error
+stays < 1 % with normalisation, versus 8–12 % without it. 10° stain hue shifts: Macenko absorbs
+them. Lab fallback: within ~25 %, also under hue shifts; HSV fallback: within ~25 % only without
+hue shifts (fixed red hue band). Colour-only methods cannot correct over-staining.
+Performance: a 6144² RGB section (3 x 3 mm at 0.5 µm/px, 12 vessels) ran in 17 s at 1.55 GB peak RSS (CPU).
+
 ## Synthetic fixtures
 
 Per section (default 2048² px at 0.5 µm/px ≈ 1 mm²): a cross-sectional region of polygonal
@@ -133,6 +180,14 @@ WGA→IB4 bleed-through, blur, vignetting and Poisson noise. Animal-level variat
 larger than section-level (1 %). Ground truth per section: label image, JSON summary
 (cell counts, mean CSA, capillary count/ratio/density), and `ground_truth/cells.csv`.
 `--lut-names` names channels Green/Red/Gray to rehearse the LAS X naming problem.
+
+**Sirius Red** (`histoai fixtures OUT --stain sirius_red`, RGB OME-TIFF): myocardium with a
+picric-yellow (or `--counterstain fast_green`) background, a ventricular lumen, glass at one edge,
+5 vessels with media and dense red adventitial collagen rings (thicker in "HFpEF"), patchy
+endomysial collagen fibres (×1.9 in "HFpEF") and perimysial strands, red blood cells in some
+lumens. Every animal slide gets a random batch shift (stain hue ±6°, intensity ±25 %,
+illumination). Ground truth per section: region map, collagen mask, vessel table, summary JSON
+(total / interstitial / perivascular fibrosis with the same 50 µm zone definition).
 
 ## To verify on real Leica files (lab visit)
 
@@ -159,3 +214,14 @@ histoai inspect FILE.lif --reader readlif --out lif_check_readlif/
    * IB4 also labels larger vessels and some interstitial cells, so check the yellow markers;
    * Cellpose backend (`--backend cellpose`) is untested here: compare it with classical on a few
      sections and keep the better one per QC.
+8. **Sirius Red on real slides** (defaults tuned only on synthetic data):
+   * Brightfield RGB must arrive with `is_rgb` (see item 4) and the right µm/px (objective!).
+   * Run `histoai stain-reference` on one well-stained section per batch series and check that
+     `macenko_ok` is true in `summary.json` on the others. If Macenko is often rejected, set
+     `stain.estimate: fixed` with measured vectors.
+   * Collagen threshold: compare the green/yellow pixels in `qc_crop_fullres.png` with the red
+     fibres; tune `collagen.threshold` (0.3–0.5). Polarised-light images need a different plugin.
+   * Lumens: check that real arterioles are cyan with a magenta zone, and that large
+     lumens/ventricle are excluded (`tissue.vessel_max_lumen_um2`). Capillaries are filled on purpose.
+   * Draw ROI masks (`roi_mask`, code 2) for folds, valves, epicardial fat and big perivascular
+     regions the automatic zone misses.
