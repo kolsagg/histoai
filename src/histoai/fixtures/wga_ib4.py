@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 import tifffile
 from scipy import ndimage as ndi
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, cKDTree
 from skimage.draw import disk, ellipse, line
 from skimage.measure import regionprops_table
 from skimage.morphology import disk as disk_fp
@@ -215,6 +215,18 @@ def generate_wga_ib4_section(p: SectionParams = SectionParams()) -> SyntheticSec
     cand = cc_all[ok]
     ci, cj = cand[:, 0].astype(int), cand[:, 1].astype(int)
     cand = cand[~long_mask[ci, cj] & ~ndi.binary_dilation(vessel_excl, iterations=int(4 * um))[ci, cj]]
+    # capillaries must be physically resolvable: near-cocircular seeds give almost coincident
+    # circumcentres, keep only one of any pair closer than 1.3 capillary diameters
+    cand = cand[rng.permutation(len(cand))]
+    keep: list[int] = []
+    tree = cKDTree(cand)
+    taken = np.zeros(len(cand), bool)
+    for i in range(len(cand)):
+        if taken[i]:
+            continue
+        keep.append(i)
+        taken[tree.query_ball_point(cand[i], 1.3 * 2 * cap_r)] = True
+    cand = cand[keep]
     n_caps = min(len(cand), int(round(p.capillary_to_cm_ratio * len(cross_ids))))
     caps = cand[rng.choice(len(cand), n_caps, replace=False)] if n_caps else np.empty((0, 2))
     for y0, x0 in caps:

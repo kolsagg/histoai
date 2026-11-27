@@ -36,3 +36,12 @@ def lif_file(tmp_path_factory: pytest.TempPathFactory) -> dict:
         {"name": "TileScan 1", "data": tiles, "px_um": px, "tiles": pos},
     ])
     return {"path": path, "plain": plain, "tiles": tiles, "step_yx": (40, 50)}
+
+
+@pytest.fixture(scope="session")
+def study_large(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """1 mm-wide sections (2 groups x 2 animals x 1 section) for accuracy validation: large
+    enough that the counting ROI holds several hundred myocytes."""
+    out = tmp_path_factory.mktemp("study_large")
+    base = SectionParams(height_px=1024, width_px=1024, pixel_size_um=0.5)
+    return write_fixture_set(out, animals_per_group=2, sections_per_animal=1, base=base, seed=7)

@@ -21,7 +21,7 @@ from histoai.io.export import write_ome_zarr
 from histoai.qc import save_thumbnail
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
-                  help="HistoAI: reproducible histology quantification (Phase 1: I/O + metadata).")
+                  help="HistoAI: reproducible histology quantification.")
 sheet_app = typer.Typer(no_args_is_help=True, help="Sample sheet tools.")
 app.add_typer(sheet_app, name="sheet")
 
@@ -192,6 +192,68 @@ def convert(
                 rec.notes += [f"{file.name}::{info.name}: {n}" for n in r.notes]
                 rec.outputs += [str(zpath), str(png)]
     typer.echo(f"wrote {rec.write(out_dir / '_runs')}")
+
+
+# --------------------------------------------------------------------------- analyze
+@app.command()
+def analyze(
+    sheet: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Sample sheet")],
+    stain: Annotated[str, typer.Option(help="Plugin key (see `histoai plugins`)")] = "wga_ib4",
+    out: Annotated[Path | None, typer.Option(help="Output dir (else HISTOAI_OUTPUT_DIR / settings)")] = None,
+    params: Annotated[Path | None, typer.Option(help="Plugin parameter YAML/JSON (partial is fine)")] = None,
+    backend: Annotated[str | None, typer.Option(help="Override segmentation backend: classical | cellpose")] = None,
+    animal: Annotated[list[str] | None, typer.Option(help="Only these animal IDs (repeatable)")] = None,
+    reader: ReaderOpt = "auto",
+    workers: Annotated[int, typer.Option(help="dask threads for reading")] = 4,
+    settings_path: SettingsOpt = None,
+    verbose: Annotated[bool, typer.Option("-v")] = False,
+) -> None:
+    """Run a stain plugin on every matching section of a sample sheet. Writes per-section
+    tables (CSV + Parquet), QC overlays, a section table and parameter/run snapshots."""
+    import yaml
+
+    from histoai.core.engine import analyze_sheet
+    from histoai.metadata import SampleSheet
+
+    settings = _setup(verbose, settings_path)
+    try:
+        out_dir = settings.resolve_output_dir(out)
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(2) from e
+    p: dict = yaml.safe_load(params.read_text()) if params else {}
+    p = p or {}
+    if backend:
+        p.setdefault("segmentation", {})["backend"] = backend
+    if settings.device != "auto":
+        p.setdefault("device", settings.device)
+    s = SampleSheet.load(sheet)
+    if missing := s.missing_files():
+        typer.echo(f"Missing files: {[str(m) for m in missing]}", err=True)
+        raise typer.Exit(2)
+
+    def report(sample, summ) -> None:  # noqa: ANN001
+        keys = ("n_cm_accepted", "csa_um2_mean", "capillary_density_per_mm2", "capillary_to_cm_ratio")
+        vals = "  ".join(f"{k}={summ.get(k, float('nan')):.3g}" for k in keys)
+        typer.echo(f"{sample.animal_id}/{sample.section_id}: {vals}  ({summ['runtime_s']}s)")
+
+    with dask.config.set(scheduler="threads", num_workers=workers):
+        sections = analyze_sheet(s, stain, out_dir, params=p, reader=reader,
+                                 channel_mapper=ChannelMapper.from_yaml(settings.channels_config),
+                                 animals=animal, on_section=report)
+    typer.echo(f"{len(sections)} sections -> {out_dir / 'sections.csv'}")
+
+
+@app.command()
+def plugins() -> None:
+    """List registered stain plugins."""
+    from histoai.plugins import available_plugins
+
+    for key, cls in sorted(available_plugins().items()):
+        organs = ",".join(str(o) for o in cls.supported_organs)
+        typer.echo(f"{key:12s} {cls.description}  [channels: {', '.join(cls.required_channels)}"
+                   f"{' + optional ' + ', '.join(cls.optional_channels) if cls.optional_channels else ''};"
+                   f" organs: {organs}]")
 
 
 # --------------------------------------------------------------------------- fixtures

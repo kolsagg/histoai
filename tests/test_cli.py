@@ -75,3 +75,14 @@ def test_fixtures_and_sheet_validate(tmp_path: Path) -> None:
 def test_device() -> None:
     res = runner.invoke(app, ["device"])
     assert res.exit_code == 0 and res.output.split()[0] in {"cpu", "mps", "cuda"}
+
+
+def test_analyze_cli(study: Path, tmp_path: Path) -> None:
+    res = runner.invoke(app, ["analyze", str(study), "--out", str(tmp_path),
+                              "--animal", "WT-Chow-01"])
+    assert res.exit_code == 0, res.output
+    assert "WT-Chow-01/S1: n_cm_accepted=" in res.output
+    import pandas as pd
+    assert len(pd.read_csv(tmp_path / "sections.csv")) == 2
+    res = runner.invoke(app, ["plugins"])
+    assert "wga_ib4" in res.output

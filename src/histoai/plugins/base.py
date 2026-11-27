@@ -1,8 +1,13 @@
-"""Stain plugin interface (preview; implemented and registered from Phase 2).
+"""Stain plugin interface.
 
-A plugin receives a lazy CZYX array with canonical channel names and calibrated pixel size,
-and must return per-object/per-ROI tables in µm units, QC overlays, and its parameters.
-New stains subclass this; the core engine never changes.
+A plugin receives a lazy CZYX array with canonical channel names and a checked pixel size,
+and returns object tables in µm units, a section summary, QC images and the exact
+parameters it used. New stains subclass :class:`BaseStainAnalyzer` and register with
+:func:`histoai.plugins.registry.register_plugin` (or the ``histoai.plugins`` entry point);
+the core engine never changes.
+
+Section summaries are *section-level*. Animal-level aggregation is done downstream, never
+by treating sections as independent samples.
 """
 
 from __future__ import annotations
@@ -20,24 +25,54 @@ from histoai.io.models import SeriesInfo
 from histoai.metadata.schema import Organ, SampleRecord
 
 
+class PluginError(RuntimeError):
+    """A plugin cannot run on this image (missing channel, unsupported organ ...)."""
+
+
 @dataclass
 class AnalysisResult:
-    objects: pd.DataFrame  # one row per object (cell, capillary, ...), µm units
-    section_summary: dict[str, Any]  # section-level metrics; animal aggregation happens later
+    tables: dict[str, pd.DataFrame]  # e.g. {"cells": ..., "capillaries": ...}, µm units
+    section_summary: dict[str, Any]
     qc_images: list[Path] = field(default_factory=list)
     parameters: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
 
 
 class BaseStainAnalyzer(ABC):
     key: ClassVar[str]  # matches SampleRecord.stain, e.g. "wga_ib4"
+    description: ClassVar[str] = ""
     required_channels: ClassVar[tuple[str, ...]]
+    optional_channels: ClassVar[tuple[str, ...]] = ()
     supported_organs: ClassVar[tuple[Organ, ...]]
     Params: ClassVar[type[BaseModel]]
 
-    def __init__(self, params: BaseModel | None = None) -> None:
-        self.params = params or self.Params()
+    def __init__(self, params: BaseModel | dict[str, Any] | None = None) -> None:
+        if params is None:
+            self.params = self.Params()
+        elif isinstance(params, dict):
+            self.params = self.Params.model_validate(params)
+        else:
+            self.params = params
+
+    def channel_names(self) -> dict[str, str]:
+        """Role -> canonical channel name. Override when params rename channels."""
+        return {c: c for c in (*self.required_channels, *self.optional_channels)}
+
+    def check(self, info: SeriesInfo, sample: SampleRecord) -> list[str]:
+        """Validate inputs; return the optional channels that are present."""
+        if sample.organ not in self.supported_organs:
+            raise PluginError(f"{self.key} does not support organ {sample.organ}")
+        names = {c.name.lower() for c in info.channels}
+        roles = self.channel_names()
+        missing = [roles[r] for r in self.required_channels if roles[r].lower() not in names]
+        if missing:
+            raise PluginError(
+                f"{self.key}: channels {missing} not found in {[c.name for c in info.channels]} "
+                f"({info.name}). Set channel_order in the sample sheet."
+            )
+        return [r for r in self.optional_channels if roles[r].lower() in names]
 
     @abstractmethod
     def analyze(self, image: da.Array, info: SeriesInfo, sample: SampleRecord,
-                qc_dir: Path) -> AnalysisResult:
-        """Run the analysis on one section."""
+                out_dir: Path) -> AnalysisResult:
+        """Run on one section. ``image`` is lazy CZYX; never call ``.compute()`` on all of it."""
