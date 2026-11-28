@@ -109,6 +109,11 @@ class SiriusRedAnalyzer(BaseStainAnalyzer):
     supported_organs = (Organ.HEART, Organ.QUAD, Organ.ADIPOSE)
     Params = SiriusRedParams
     params: SiriusRedParams
+    key_metrics = {
+        "fibrosis_pct_pooled": "Fibrosis (%)",
+        "interstitial_fibrosis_pct_pooled": "Interstitial fibrosis (%)",
+        "perivascular_fibrosis_pct_pooled": "Perivascular fibrosis (%)",
+    }
     ratio_metrics = {
         "fibrosis_pct": ("collagen_area_mm2", "tissue_area_mm2", 100.0),
         "interstitial_fibrosis_pct": ("interstitial_collagen_mm2", "interstitial_area_mm2", 100.0),

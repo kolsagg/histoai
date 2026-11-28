@@ -25,6 +25,7 @@ DEFAULT_ALIASES: dict[str, list[str]] = {
     "WGA": [r"\bwga\b", r"wheat\s*germ"],
     "IB4": [r"\bib4\b", r"isolectin", r"\bgs-?ib4\b", r"griffonia"],
     "DAPI": [r"\bdapi\b", r"hoechst"],
+    "LAMININ": [r"laminin", r"\blam\b"],
     "CD31": [r"\bcd31\b", r"pecam"],
 }
 

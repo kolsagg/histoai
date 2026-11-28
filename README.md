@@ -1,54 +1,115 @@
 # HistoAI
 
 Reproducible histology quantification for the HFpEF Musclin-axis project (Heart, Quad,
-Adipose) from Leica LAS X `.lif` files. **Phases 1–4 done: I/O + metadata, tiling engine + WGA/IB4, Sirius Red fibrosis, HITL review + Cellpose fine-tuning.**
+Adipose) from Leica LAS X `.lif` files: section-level image analysis per stain, then
+**animal-level** tables across organs, GraphPad Prism exports and inter-organ correlations.
 
-Roadmap: 1 I/O + metadata ✓ · 2 core engine + WGA/IB4 ✓ · 3 Sirius Red ✓ · 4 Napari HITL ✓ ·
-5 animal-level aggregation + extension (next).
+**All 5 phases done:** 1 I/O + metadata · 2 tiling engine + WGA/IB4 · 3 Sirius Red fibrosis ·
+4 Napari HITL + Cellpose fine-tuning · 5 multi-organ aggregation, quad/adipose plugins, Prism +
+correlation exports.
 
-## Install (macOS Apple Silicon, Python 3.12)
+| Stain plugin (`--stain`) | Organ | Main readouts |
+|---|---|---|
+| `wga_ib4` | heart | cardiomyocyte CSA, capillary density, capillary:CM ratio, nuclei |
+| `sirius_red` | heart | total / interstitial / perivascular fibrosis %, per-vessel table |
+| `laminin_csa` | quad | myofiber CSA (mean/median/CV), min diameter, size distribution, fiber density |
+| `adipocyte_area` | adipose (eWAT, iWAT, …) | adipocyte area mean/median, size distribution, density (H&E) |
+
+New stains: [docs/PLUGIN_GUIDE.md](docs/PLUGIN_GUIDE.md).
+
+## 1. Install (macOS Apple Silicon, Python 3.12)
 
 ```bash
+git clone … histoai   # or unzip histoai-phase5.zip
+cd histoai
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[lif,dev]"        # [lif] = bioio + bioio-lif + readlif
-pip install -e ".[ml,gui]"         # optional: Cellpose + torch (MPS), Napari review widgets
-pytest                             # headless; live Napari/Cellpose tests run only if installed
+pip install -e ".[lif,dev]"       # core + Leica readers (bioio, bioio-lif, readlif) + pytest/ruff
+pip install -e ".[notebook]"      # optional: matplotlib + Jupyter for notebooks/
+pip install -e ".[ml,gui]"        # optional: Cellpose + torch (MPS) and Napari review widgets
+pytest                            # headless; ~5 min. Napari/Cellpose live tests skip unless installed
+histoai device                    # shows mps / cuda / cpu
 ```
 
-## Use
+Extras are independent: nothing in the core imports torch, cellpose, napari or matplotlib, so
+`pip install -e ".[dev]"` alone runs the whole suite (CI setting); tests that need an extra use
+`pytest.importorskip`. Put big outputs on an external disk:
+`export HISTOAI_OUTPUT_DIR=/Volumes/LabSSD/histoai` (models: `HISTOAI_MODELS_DIR`).
+
+## 2. First contact with lab `.lif` files (do this before any analysis)
 
 ```bash
-# 1. Synthetic study (2 groups x 3 animals x 2 sections, ground truth included)
-histoai fixtures ~/histoai_fixtures --size 2048
-histoai sheet validate ~/histoai_fixtures/sample_sheet.csv
-
-# 2. Inspect any file: series, CZYX shape, µm/px, extent, channel mapping (metadata only)
-histoai inspect ~/histoai_fixtures/WT-Chow-01_heart_wga_ib4.ome.tif
-histoai inspect M01_heart.lif --channel-order WGA,IB4,DAPI --out qc/ --dump-xml
-
-# 3. Optional OME-Zarr export (never needed for analysis; there is no default output dir)
-export HISTOAI_OUTPUT_DIR=/Volumes/LabSSD/histoai     # keep big data off the internal SSD
-histoai convert sample_sheet.csv                      # every row -> <animal>/<organ>_<stain>_<section>.ome.zarr
-histoai convert M01_heart.lif --series "TileScan 1/Merged" --out /Volumes/LabSSD/histoai
+# a) what is inside: series, CZYX shape, µm/px (+ source), channel names, tile-scan layout
+histoai inspect M01_heart.lif --out lif_check/ --dump-xml -v
+histoai inspect M01_heart.lif --reader readlif --out lif_check_readlif/     # fallback adapter
+# b) compare lif_check/*thumbnail*.png with LAS X; compare µm/px with LAS X "Voxel size"
+# c) if channels show as LUT colours (Green/Red/Gray), fix the order explicitly
+histoai inspect M01_heart.lif --channel-order WGA,IB4,DAPI
 ```
 
-```bash
-# 4. WGA/IB4 analysis (cardiomyocyte CSA, capillary density, capillary:CM ratio, DAPI check)
-histoai plugins
-histoai analyze ~/histoai_fixtures/sample_sheet.csv --out /Volumes/LabSSD/histoai/wga_run1
-histoai analyze sheet.csv --out ... --params configs/wga_ib4.params.yaml   # partial YAML is fine
-histoai analyze sheet.csv --out ... --backend cellpose                     # needs pip install -e ".[ml]"
+Then write the sample sheet (one row per section; template `configs/sample_sheet.example.csv`):
 
-# 5. Sirius Red fibrosis (brightfield RGB): total, interstitial and perivascular fibrosis %
-histoai fixtures ~/histoai_psr --stain sirius_red          # synthetic PSR study with ground truth
-histoai analyze ~/histoai_psr/sample_sheet.csv --stain sirius_red --out /Volumes/LabSSD/histoai/psr_run1
-histoai stain-reference best_section.ome.tif --out psr_ref.yaml   # optional normalisation target
-histoai analyze sheet.csv --stain sirius_red --params configs/sirius_red.params.yaml --out ...
+| column | example | notes |
+|---|---|---|
+| `animal_id`, `genotype`, `condition` | `M01`, `Musclin-KO`, `HFpEF` | must be consistent per animal (checked) |
+| `organ` | `heart`, `quad`, `eWAT` | adipose depots map to `adipose` + `depot` |
+| `stain` | `wga_ib4`, `sirius_red`, `laminin_csa`, `adipocyte_area` | |
+| `section_id`, `file`, `series` | `S1`, `M01_heart.lif`, `TileScan 1/Merged` | series name from `inspect` |
+| `channel_order` (opt.) | `WGA,IB4,DAPI` | beats name guessing |
+| `pixel_size_um` (opt.) | `0.325` | only if metadata is wrong; recorded as an override |
+| `roi_mask` (opt.) | `roi_masks/M01_S1.png` | Sirius Red: 1 = perivascular, 2 = exclude |
+
+```bash
+histoai sheet validate sample_sheet.csv
+```
+
+The checklist of things to confirm on real files is at the end of this README.
+
+## 3. CLI cheat sheet
+
+```bash
+histoai plugins                                            # registered stains
+histoai analyze sheet.csv --stain wga_ib4 --out runs/wga   # one stain
+histoai analyze sheet.csv --stain all --out runs/          # every stain in the sheet -> runs/<stain>/
+histoai analyze sheet.csv --stain sirius_red --params configs/sirius_red.params.yaml --out runs/psr
+histoai analyze sheet.csv --stain all --params my_params.yaml --out runs/   # YAML: {stain: {params...}}
+histoai analyze sheet.csv --stain wga_ib4 --model wga_ib4/heart/latest --out runs/wga_ft   # fine-tuned Cellpose
+histoai stain-reference best_section.ome.tif --out psr_ref.yaml            # Sirius Red normalisation target
+
+# animal-level master table + Prism + inter-organ correlations (any number of runs/organs)
+histoai aggregate runs/wga_ib4 runs/sirius_red runs/laminin_csa runs/adipocyte_area --out runs/aggregate \
+    --group-order Sham_WT,HFpEF_WT,HFpEF_MusclinKO --reference-organ heart --min-animals 5
+
+histoai convert sheet.csv                                  # optional OME-Zarr export
+histoai fixtures OUT --stain wga_ib4|sirius_red|laminin_csa|adipocyte_area|multiorgan   # synthetic data
+```
+
+Try the whole pipeline on synthetic data (≈3 min):
+
+```bash
+histoai fixtures demo/study --stain multiorgan --animals-per-group 3
+histoai analyze demo/study/sample_sheet.csv --stain all --out demo/runs
+histoai aggregate demo/runs/* --out demo/aggregate
+HISTOAI_AGG_DIR=demo/aggregate jupyter lab notebooks/interorgan_analysis_demo.ipynb
 ```
 
 Every command that writes something also writes a run record (`*_run_<UTC>.json`: parameters,
-package versions, platform, input fingerprints) and a QC thumbnail with a calibrated scale bar.
+package versions, platform, input fingerprints) and QC images with a calibrated scale bar.
 `convert` refuses to start if the target disk would drop below `min_free_gb` (default 20 GB).
+
+## 4. HITL fine-tuning in 6 steps (needs `[ml,gui]`)
+
+```bash
+histoai hitl export-crops sheet.csv --run runs/wga_ib4 --out hitl/crops --per-section 3 --crop-um 200
+histoai hitl review hitl/crops                      # Napari: fix "corrected (edit me)", Save + next
+histoai hitl import hitl/crops --dataset hitl/dataset --val-fraction 0.25   # split by animal
+histoai hitl train hitl/dataset --config configs/hitl_train.yaml            # -> models/wga_ib4/heart/v001
+histoai hitl eval hitl/dataset --model wga_ib4/heart/v001 --baseline classical --out hitl/eval_v001
+histoai analyze sheet.csv --stain wga_ib4 --model wga_ib4/heart/v001 --out runs/wga_v001
+histoai hitl roi sheet.csv --stain sirius_red       # paint Sirius Red ROI masks into the sheet
+```
+
+Works for every plugin with an instance segmentation (`wga_ib4`, `laminin_csa`,
+`adipocyte_area`). Details in the Phase 4 section below.
 
 ## Layout
 
@@ -60,12 +121,17 @@ src/histoai/
   metadata/    SampleSheet / SampleRecord (pydantic) — CSV or YAML
   core/        settings (output/cache dirs), device (MPS/CUDA/CPU), provenance (run records)
   qc/          composite thumbnails + scale bar
-  fixtures/    synthetic WGA/IB4/DAPI heart sections with ground truth
-  plugins/     BaseStainAnalyzer + registry; wga_ib4/ (params, segmenters, plugin)
+  fixtures/    synthetic sections with ground truth: wga_ib4, sirius_red, membrane_tissue
+               (quad laminin + adipose H&E), multiorgan (one study across all organs)
+  plugins/     BaseStainAnalyzer + registry; wga_ib4/, sirius_red/, mosaic_base.py ->
+               laminin_csa/, adipocyte_area/
   core/        + tiling.py (overlapping tiles, de-dup), engine.py (sheet -> tables/QC)
-  aggregate/ hitl/   Phase 5 / Phase 4
-configs/       histoai.yaml, channels.yaml, sample_sheet.example.csv, wga_ib4.params.yaml
-models/<stain>/<organ>/<version>/    (Phase 2+)
+  aggregate/   animal.py (per-run animals.*), master.py (multi-organ master, Prism, correlations)
+  hitl/        crops, dataset split, Cellpose training/eval, model registry, Napari widgets
+configs/       histoai.yaml, channels.yaml, sample_sheet.example.csv, *.params.yaml, hitl_train.yaml
+docs/          PLUGIN_GUIDE.md
+notebooks/     interorgan_analysis_demo.ipynb
+models/<stain>/<organ>/<version>/    fine-tuned models (registry)
 tests/         incl. lif_writer.py: a tiny hand-built .lif so both Leica adapters run in CI
 ```
 
@@ -217,6 +283,61 @@ histoai hitl roi sheet.csv --stain sirius_red
   registry → eval → `analyze --model`, and the ROI mask round-trip into Sirius Red. Live Napari
   and real-Cellpose tests are skipped unless those packages are installed.
 
+## Phase 5: multi-organ animal-level aggregation, Prism + inter-organ exports, quad/adipose plugins
+
+```bash
+histoai aggregate runs/wga_ib4 runs/sirius_red runs/laminin_csa runs/adipocyte_area --out runs/aggregate
+```
+
+**Statistical unit = animal.** `aggregate/master.py` reads each run's `sections.*`, refuses the
+same section twice and animals whose genotype/condition differ between runs, and collapses
+sections per animal × organ × stain (adipose depots are kept apart: `adipose_eWAT`, `adipose_iWAT`).
+Features are named `organ.stain.metric`.
+
+| Output | Content |
+|---|---|
+| `animal_master.parquet/.csv` | **one row per animal**: key readouts of every plugin, each followed by `_sd_sections` and `_cv_sections` (between-section QC; NaN with one section), plus `organ.stain.n_sections` |
+| `animal_master_all.parquet` | same, every numeric section metric |
+| `animal_long.parquet/.csv` | tidy: animal, organ, stain, metric, value, n_sections, sd/cv |
+| `prism/<feature>.csv` | **GraphPad Prism column table**: one column per `condition_genotype` (`Sham_WT`, `HFpEF_WT`, `HFpEF_MusclinKO`, …), one row per animal; `__animal_ids.csv` says which animal each cell is; `group_summary.csv` = mean/SD/SEM/n |
+| `correlations.csv` | every heart readout × every quad / adipose readout across animals: Spearman ρ and Pearson r with p and BH-FDR q, overall and **within each condition** (guards against correlations that only reflect the group difference); pairs with < `--min-animals` animals are NaN |
+| `correlations_spearman.png` | heatmap (★ = q < 0.05) |
+| `aggregate.json` | inputs, group order, readouts, counts, run record |
+
+* Values per animal: mean of section values; for ratio metrics also `<metric>_pooled` =
+  Σ numerator / Σ denominator over sections (area-weighted, e.g. total collagen / total tissue).
+  Each plugin's `key_metrics` decides which readouts go to the master table and Prism.
+* Group columns default to controls first (sham/chow/control/vehicle), WT first within a
+  condition; override with `--group-order` (unknown or missing groups are an error).
+* `analyze --stain all` runs every stain in the sheet into `<out>/<stain>/` and prints the matching
+  `aggregate` command.
+* Statistics and plots: `notebooks/interorgan_analysis_demo.ipynb` (Welch / Mann-Whitney with
+  n = animals and BH across readouts, dot plots, correlation matrix, top pairs; mixed-model
+  alternative described).
+
+**New plugins** (both on `plugins/mosaic_base.py`, the shared "cells outlined by a membrane"
+engine; HITL export / Cellpose fine-tuning / `--model` work as for WGA):
+
+* `laminin_csa` (quad, laminin IF, channel `LAMININ`, optional `DAPI`): fiber CSA mean / median /
+  SD / CV / p10 / p90, min-diameter proxy, size-distribution fractions, fiber density per mm².
+  Filters: 200–8000 µm², circularity ≥ 0.5, aspect ≤ 2.5, solidity ≥ 0.8.
+* `adipocyte_area` (adipose, H&E RGB): adipocyte area statistics and distribution, density.
+  Membranes = summed optical density; tissue = closed union of plausible adipocytes, so glass
+  and tears are excluded. Non-RGB input is rejected.
+
+**Accuracy vs synthetic ground truth** (`tests/test_phase5.py`): myofiber mean CSA −2 to −3 %,
+fiber count within ~2 %; adipocyte mean area −3 to +1 %, tissue area within ~4 %. Multi-organ
+study (`histoai fixtures OUT --stain multiorgan`: 3 groups × 3 animals, shared latent severity +
+organ noise): group order Chow_WT < HFpEF_WT < HFpEF_MusclinKO for fibrosis (4.9 / 5.5 / 6.9 %),
+CM CSA and adipocyte area, reversed for quad CSA; recovered inter-organ links, e.g. heart
+fibrosis ~ adipocyte area ρ = +0.97, heart fibrosis ~ quad CSA ρ = −0.92, heart CSA ~ quad CSA
+ρ = −0.85 (n = 9 animals).
+
+**Fix found while testing:** on small fields where a bright arteriole ECM ring is the brightest
+structure, the WGA membrane Otsu split "vessel vs everything" and found almost no cells.
+The membrane threshold now re-runs Otsu below the first threshold when < 5 % of pixels lie above
+it (membranes cover ~10–30 %). Results on normal sections are unchanged.
+
 ## Synthetic fixtures
 
 Per section (default 2048² px at 0.5 µm/px ≈ 1 mm²): a cross-sectional region of polygonal
@@ -236,6 +357,16 @@ endomysial collagen fibres (×1.9 in "HFpEF") and perimysial strands, red blood 
 lumens. Every animal slide gets a random batch shift (stain hue ±6°, intensity ±25 %,
 illumination). Ground truth per section: region map, collagen mask, vessel table, summary JSON
 (total / interstitial / perivascular fibrosis with the same 50 µm zone definition).
+
+**Quad / adipose** (`--stain laminin_csa`, `--stain adipocyte_area`): polygonal myofiber mosaics
+(laminin + peripheral myonuclei, 12-bit, vignetting, Poisson noise; ~1,600 µm² fibers, smaller in
+"HFpEF") and unilocular adipocytes on H&E (size CV 25 %, stromal nuclei, glass edge; larger in
+"HFpEF"). Ground truth: label image + summary JSON per section.
+
+**Multi-organ** (`--stain multiorgan`): the same animals in heart (WGA/IB4 + Sirius Red), quad and
+eWAT. Each animal has a latent severity z (Chow 0, HFpEF 1, Musclin-KO HFpEF 1.5, animal SD 0.35)
+that drives every organ with organ-specific noise; `ground_truth/truth.csv` and
+`expected_correlations.csv` give z and the expected sign of each inter-organ correlation.
 
 ## To verify on real Leica files (lab visit)
 
@@ -282,4 +413,15 @@ histoai inspect FILE.lif --reader readlif --out lif_check_readlif/
    * Classical baseline on synthetic crops: F1 0.84–0.98 on cross-sectional crops, but it merges
      longitudinal fibres (F1 ≈ 0 on longitudinal crops). These are excluded from CSA by the shape
      filters; correct a few if you want a model that handles them.
+10. **Phase 5 on real data:**
+   * Quad laminin: check `qc_crop_fullres.png` (green = counted fibers). Real mouse quad CSA spans
+     ~500–4000 µm² with fiber-type differences; adjust `filters.max_area_um2` and
+     `segmentation.h_maxima_um` if large fibers split or small ones merge. Longitudinal / oblique
+     regions are rejected by the shape filters; draw no ROI for them.
+   * Adipose H&E: tears and collapsed adipocytes are the main failure; check orange (rejected)
+     objects and `filters.max_area_um2` (eWAT in HFpEF can exceed 10,000 µm²).
+   * Sample sheet: one `animal_id` spelling across all organs, otherwise the animal splits in
+     two rows of the master table. `histoai aggregate` errors on conflicting genotype/condition.
+   * Prism: open a `prism/*.csv` in a Column table and check the group order; set
+     `--group-order` once and keep it in your analysis notes.
 

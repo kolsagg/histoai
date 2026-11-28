@@ -201,15 +201,19 @@ def convert(
 REPORT_KEYS = {
     "wga_ib4": ("n_cm_accepted", "csa_um2_mean", "capillary_density_per_mm2", "capillary_to_cm_ratio"),
     "sirius_red": ("tissue_area_mm2", "fibrosis_pct", "interstitial_fibrosis_pct", "perivascular_fibrosis_pct"),
+    "laminin_csa": ("n_fiber_accepted", "fiber_csa_um2_mean", "fiber_density_per_mm2"),
+    "adipocyte_area": ("n_adipocyte_accepted", "adipocyte_area_um2_mean", "adipocyte_density_per_mm2"),
 }
 
 
 @app.command()
 def analyze(
     sheet: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Sample sheet")],
-    stain: Annotated[str, typer.Option(help="Plugin key (see `histoai plugins`)")] = "wga_ib4",
+    stain: Annotated[str, typer.Option(help="Plugin key (see `histoai plugins`), or `all` = every stain in "
+                                       "the sheet into <out>/<stain>/")] = "wga_ib4",
     out: Annotated[Path | None, typer.Option(help="Output dir (else HISTOAI_OUTPUT_DIR / settings)")] = None,
-    params: Annotated[Path | None, typer.Option(help="Plugin parameter YAML/JSON (partial is fine)")] = None,
+    params: Annotated[Path | None, typer.Option(help="Plugin parameter YAML/JSON (partial is fine); with "
+                                                "--stain all a mapping stain -> parameters")] = None,
     backend: Annotated[str | None, typer.Option(help="Override segmentation backend: classical | cellpose")] = None,
     model: Annotated[str | None, typer.Option(
         help="Cellpose model: registry ref (wga_ib4/heart/v002, .../latest), built-in name or weights file. "
@@ -236,6 +240,22 @@ def analyze(
         raise typer.Exit(2) from e
     p: dict = yaml.safe_load(params.read_text()) if params else {}
     p = p or {}
+    if stain == "all":  # every stain in the sheet -> <out>/<stain>/; params YAML maps stain -> params
+        import tempfile
+
+        stains = sorted({x.stain for x in SampleSheet.load(sheet).samples})
+        for st in stains:
+            sub = p.get(st)
+            with tempfile.TemporaryDirectory() as tmp:
+                pf = None
+                if sub:
+                    pf = Path(tmp) / "p.yaml"
+                    pf.write_text(yaml.safe_dump(sub))
+                typer.echo(f"== {st}")
+                analyze(sheet, st, out_dir / st, pf, backend if st == "wga_ib4" else None,
+                        model if st == "wga_ib4" else None, models_dir, animal, reader, workers, settings_path, verbose)
+        typer.echo(f"next: histoai aggregate {' '.join(str(out_dir / st) for st in stains)} --out {out_dir / 'aggregate'}")
+        return
     if backend:
         p.setdefault("segmentation", {})["backend"] = backend
     from histoai.plugins import get_plugin
@@ -276,6 +296,34 @@ def analyze(
 
 
 @app.command()
+def aggregate(
+    runs: Annotated[list[Path], typer.Argument(exists=True, help="`histoai analyze` output dirs (any stains/organs)")],
+    out: Annotated[Path, typer.Option(help="Output dir for animal-level tables, Prism CSVs, correlations")],
+    group_order: Annotated[str | None, typer.Option(
+        help="Prism column order, e.g. Chow_WT,HFpEF_WT,HFpEF_MusclinKO (default: controls and WT first)")] = None,
+    reference_organ: Annotated[str, typer.Option(help="Correlate this organ's readouts against all others")] = "heart",
+    min_animals: Annotated[int, typer.Option(help="Minimum animals for a correlation")] = 5,
+    correlate_by: Annotated[str, typer.Option(help="Also correlate within strata of this column ('' = off)")] = "condition",
+    feature: Annotated[list[str] | None, typer.Option(help="Extra readouts <organ>.<stain>.<metric> (repeatable)")] = None,
+) -> None:
+    """Animal-level master table across organs and stains (no pseudoreplication), GraphPad
+    Prism column tables per readout, and the inter-organ correlation summary."""
+    from histoai.aggregate.master import aggregate_runs
+
+    r = aggregate_runs(runs, out, group_order=group_order.split(",") if group_order else None,
+                       reference_organ=reference_organ, min_animals=min_animals,
+                       correlate_by=correlate_by or None, extra_features=feature or ())
+    typer.echo(f"{r['n_animals']} animals, {r['n_sections']} sections, {len(r['readouts'])} readouts -> {out}")
+    typer.echo(f"groups (Prism column order): {', '.join(r['groups'])}")
+    c = r["correlations"]
+    if c is not None:
+        top = c[c.stratum == "all"].dropna(subset=["spearman_rho"])
+        top = top.reindex(top.spearman_rho.abs().sort_values(ascending=False).index).head(6)
+        for _, x in top.iterrows():
+            typer.echo(f"  {x.label_ref} ~ {x.label_other}: rho {x.spearman_rho:+.2f} (q {x.spearman_q_bh:.3f}, n {x.n_animals})")
+
+
+@app.command()
 def plugins() -> None:
     """List registered stain plugins."""
     from histoai.plugins import available_plugins
@@ -291,7 +339,8 @@ def plugins() -> None:
 @app.command()
 def fixtures(
     out: Annotated[Path, typer.Argument(help="Directory for the synthetic study")],
-    stain: Annotated[str, typer.Option(help="wga_ib4 (fluorescence) | sirius_red (brightfield RGB)")] = "wga_ib4",
+    stain: Annotated[str, typer.Option(help="wga_ib4 | sirius_red | laminin_csa (quad) | adipocyte_area (adipose) | "
+                                       "multiorgan (same animals in heart, quad, eWAT; sizes fixed)")] = "wga_ib4",
     animals_per_group: int = 3,
     sections: Annotated[int, typer.Option(help="Sections per animal")] = 2,
     size: Annotated[int, typer.Option(help="Section edge in px")] = 2048,
@@ -305,8 +354,8 @@ def fixtures(
         help="sirius_red only: slide-to-slide colour/intensity variation (0 = none)")] = 1.0,
     seed: int = 0,
 ) -> None:
-    """Generate a synthetic study with ground truth + a sample sheet: WGA/IB4(/DAPI)
-    fluorescence or Sirius Red brightfield heart sections."""
+    """Generate a synthetic study with ground truth + a sample sheet: WGA/IB4 or Sirius Red
+    heart, laminin quad, H&E adipose, or a multi-organ study (multiorgan) for aggregation."""
     params: dict = {"stain": stain, "animals_per_group": animals_per_group, "sections": sections,
                     "size": size, "pixel_size_um": pixel_size_um, "seed": seed}
     if stain == "wga_ib4":
@@ -325,8 +374,19 @@ def fixtures(
         sheet = write_sirius_fixture_set(out, animals_per_group=animals_per_group, sections_per_animal=sections,
                                          base=sp, batch_strength=batch_strength, seed=seed)
         params |= {"counterstain": counterstain, "batch_strength": batch_strength}
+    elif stain in {"laminin_csa", "adipocyte_area"}:
+        from histoai.fixtures.membrane_tissue import write_mosaic_fixture_set
+
+        sheet = write_mosaic_fixture_set(out, kind="quad" if stain == "laminin_csa" else "adipose",
+                                         animals_per_group=animals_per_group, sections_per_animal=sections,
+                                         size=size, seed=seed)
+    elif stain == "multiorgan":
+        from histoai.fixtures.multiorgan import write_multiorgan_study
+
+        sheet = write_multiorgan_study(out, animals_per_group=animals_per_group, sections_per_organ=sections, seed=seed)
     else:
-        typer.echo(f"No fixture generator for stain {stain!r} (wga_ib4 | sirius_red)", err=True)
+        typer.echo(f"No fixture generator for stain {stain!r} "
+                   "(wga_ib4 | sirius_red | laminin_csa | adipocyte_area | multiorgan)", err=True)
         raise typer.Exit(2)
     rec = RunRecord(command="fixtures", parameters=params)
     rec.outputs.append(str(sheet))

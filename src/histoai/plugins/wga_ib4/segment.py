@@ -45,12 +45,26 @@ def _otsu_on(samples: list[np.ndarray]) -> float:
     return float(threshold_otsu(_sample(samples)))
 
 
+def _membrane_otsu(samples: list[np.ndarray], min_frac: float = 0.05) -> float:
+    """Otsu on the membrane channel, robust to a few very bright structures. In a small field a
+    thick arteriole ECM ring or debris can be the brightest class on its own, and plain Otsu then
+    separates "vessel" from "everything else" (<5% of pixels above it). Membranes cover ~10-30%
+    of a section, so in that case Otsu is re-run on the pixels below the first threshold."""
+    v = _sample(samples)
+    t = float(threshold_otsu(v))
+    for _ in range(2):
+        if (v > t).mean() >= min_frac:
+            break
+        t = float(threshold_otsu(v[v <= t]))
+    return t
+
+
 def _midpoint_on(samples: list[np.ndarray]) -> float:
     """Half-maximum edge of a blurred membrane: half-way between the interior level (median
     below Otsu) and the membrane crest (median intensity on the skeleton of the above-Otsu
     mask). Skeleton pixels sample the crest of every membrane equally, so neither blurred
     edge pixels nor thick bright structures (vessel walls) bias the threshold."""
-    t = _otsu_on(samples)
+    t = _membrane_otsu(samples)
     interior, crest = [], []
     for sm in samples:
         m = sm > t

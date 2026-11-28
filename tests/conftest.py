@@ -25,6 +25,16 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="session")
 def lif_file(tmp_path_factory: pytest.TempPathFactory) -> dict:
     """Hand-built .lif: one 3-channel image + one 2x2 tile scan with 10 px overlap."""
+    import importlib.util
+
+    def has(mod: str) -> bool:
+        try:
+            return importlib.util.find_spec(mod) is not None
+        except ImportError:
+            return False
+
+    if not any(has(m) for m in ("bioio_lif", "readlif")):
+        pytest.skip("no Leica reader installed (pip install -e '.[lif]')")
     rng = np.random.default_rng(1)
     plain = rng.integers(0, 4000, (3, 64, 96), dtype=np.uint16)
     tiles = rng.integers(0, 4000, (4, 2, 50, 60), dtype=np.uint16)

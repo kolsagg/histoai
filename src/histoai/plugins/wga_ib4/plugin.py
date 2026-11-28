@@ -130,6 +130,11 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
     supported_organs = (Organ.HEART,)
     Params = WgaIb4Params
     params: WgaIb4Params
+    key_metrics = {
+        "csa_um2_mean": "Cardiomyocyte CSA (um2)",
+        "capillary_to_cm_ratio_pooled": "Capillary:CM ratio",
+        "capillary_density_per_mm2_pooled": "Capillary density (/mm2)",
+    }
     ratio_metrics = {
         "capillary_to_cm_ratio": ("n_capillaries_in_roi", "n_cm_in_roi", 1.0),
         "capillary_density_per_mm2": ("n_capillaries_in_roi", "roi_area_mm2", 1.0),

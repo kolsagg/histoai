@@ -16,6 +16,7 @@ from histoai.core.provenance import RunRecord
 from histoai.hitl import cellpose_backend as cb
 from histoai.hitl.dataset import check_no_leakage, dataset_fingerprint, load_split
 from histoai.hitl.registry import ModelRegistry, ModelVersion
+from histoai.plugins import get_plugin
 
 
 class TrainConfig(BaseModel):
@@ -73,16 +74,22 @@ def train_model(dataset_dir: Path, cfg: TrainConfig, registry: ModelRegistry) ->
     resolved = cb.resolve_model(cfg.base_model, registry)
     model = cb.load_model(resolved, device.name)
     rec = RunRecord(command="hitl train", parameters={"config": cfg.model_dump(), "dataset": str(dataset_dir)})
+    plugin_input = get_plugin(cfg.stain).hitl_model_input(channels)
+
+    def to_input(img: np.ndarray) -> np.ndarray:
+        return np.asarray(plugin_input(img), np.float32) if plugin_input else _channel(img, channels, cfg.channel)
+
     with tempfile.TemporaryDirectory() as tmp:
         weights, losses = cb.train(
-            model, [_channel(i, channels, cfg.channel) for _, i, _ in train], [m for _, _, m in train],
-            [_channel(i, channels, cfg.channel) for _, i, _ in val], [m for _, _, m in val],
+            model, [to_input(i) for _, i, _ in train], [m for _, _, m in train],
+            [to_input(i) for _, i, _ in val], [m for _, _, m in val],
             save_dir=Path(tmp), model_name=f"{cfg.stain}_{cfg.organ}", epochs=cfg.epochs,
             learning_rate=cfg.learning_rate, weight_decay=cfg.weight_decay, batch_size=cfg.batch_size,
             min_train_masks=cfg.min_train_masks)
         info: dict[str, Any] = {
             "framework": "cellpose", "base_model": resolved.describe(), "training_config": cfg.model_dump(),
-            "channel": cfg.channel, "diameter_um": cfg.diameter_um, "pixel_size_um": pixel_um,
+            "channel": "plugin membrane signal" if plugin_input else cfg.channel,
+            "diameter_um": cfg.diameter_um, "pixel_size_um": pixel_um,
             "device": {"name": device.name, "reason": device.reason},
             "dataset": {"path": str(dataset_dir.resolve()), "fingerprint": dataset_fingerprint(dataset_dir),
                         "n_train": len(train), "n_val": len(val), "seed": ds["seed"], "group_by": ds["group_by"],

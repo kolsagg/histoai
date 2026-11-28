@@ -4,3 +4,4 @@ aliases:
   WGA: ['\bwga\b', 'wheat\s*germ']
   IB4: ['\bib4\b', 'isolectin', 'griffonia']
   DAPI: ['\bdapi\b', 'hoechst']
+  LAMININ: ['laminin', '\blam\b']

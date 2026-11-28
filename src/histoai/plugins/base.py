@@ -47,6 +47,9 @@ class BaseStainAnalyzer(ABC):
     optional_channels: ClassVar[tuple[str, ...]] = ()
     supported_organs: ClassVar[tuple[Organ, ...]]
     Params: ClassVar[type[BaseModel]]
+    key_metrics: ClassVar[dict[str, str]] = {}
+    """Animal-level readouts exported as Prism tables and used for inter-organ correlations:
+    column name in the animal table (a section metric, or ``<ratio>_pooled``) -> axis label."""
     ratio_metrics: ClassVar[dict[str, tuple[str, str, float]]] = {}
     """Section metrics that are ratios: name -> (numerator, denominator, factor). Animal-level
     aggregation reports them both as the mean of section values and pooled
@@ -101,3 +104,10 @@ class BaseStainAnalyzer(ABC):
         """Predictor for already-cropped (C, Y, X) images (evaluation). ``model`` names a
         backend/model in the plugin's own terms (e.g. ``classical``, ``cyto3``, ``wga_ib4/heart/v002``)."""
         raise PluginError(f"{cls.key} has no correctable instance segmentation for HITL")
+
+    @classmethod
+    def hitl_model_input(cls, channels: list[str],
+                         params: dict[str, Any] | None = None) -> Callable[[np.ndarray], np.ndarray] | None:
+        """Map a (C, Y, X) crop to the single 2-D image a Cellpose model is trained on and later
+        sees in :meth:`analyze`. None = train on the channel named in the training config."""
+        return None

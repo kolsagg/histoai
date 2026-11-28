@@ -71,6 +71,7 @@ def test_unknown_suffix(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("reader", ["bioio-lif", "readlif"])
 def test_lif_adapters_plain_series(lif_file: dict, reader: str) -> None:
+    pytest.importorskip("bioio_lif" if reader == "bioio-lif" else "readlif")
     with open_image(lif_file["path"], reader=reader,
                     channel_order=["WGA", "IB4", "DAPI"]) as r:
         info = r.get_series("Section 1")
@@ -83,12 +84,14 @@ def test_lif_adapters_plain_series(lif_file: dict, reader: str) -> None:
 
 
 def test_lif_auto_prefers_bioio(lif_file: dict) -> None:
+    pytest.importorskip("bioio_lif")
     with open_image(lif_file["path"]) as r:
         assert r.name == "bioio-lif"
         assert len(r.series()) == 2
 
 
 def test_readlif_mosaic_uses_stage_positions(lif_file: dict) -> None:
+    pytest.importorskip("readlif")
     tiles, (sy, sx) = lif_file["tiles"], lif_file["step_yx"]
     with open_image(lif_file["path"], reader="readlif") as r:
         info = r.get_series("TileScan 1")
