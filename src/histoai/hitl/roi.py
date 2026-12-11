@@ -78,9 +78,9 @@ def set_sheet_roi(sheet_path: Path, sample: SampleRecord, mask_path: Path, *, ba
     if backup and not sheet_path.with_suffix(sheet_path.suffix + ".bak").exists():
         shutil.copy2(sheet_path, sheet_path.with_suffix(sheet_path.suffix + ".bak"))
     try:
-        rel = str(Path(mask_path).resolve().relative_to(sheet_path.parent.resolve()))
+        rel = Path(mask_path).resolve().relative_to(sheet_path.parent.resolve()).as_posix()
     except ValueError:
-        rel = str(Path(mask_path).resolve())
+        rel = Path(mask_path).resolve().as_posix()
     suffix = sheet_path.suffix.lower()
     if suffix in {".csv", ".tsv"}:
         sep = "\t" if suffix == ".tsv" else ","
