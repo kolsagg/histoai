@@ -60,3 +60,27 @@ _Avoid_: güven aralığı (o ortalamanın belirsizliğidir)
 **CCC (Lin uyum korelasyon katsayısı)**:
 İki ölçümün aynı değeri verip vermediğini 0 ile 1 arasında ölçer (1 = birebir aynı). Korelasyondan farkı: sabit %30 fazla ölçen bir araç yüksek korelasyon alır ama CCC'si düşük kalır. Yöntem: Lin 1989.
 _Avoid_: korelasyon (r), uyum yüzdesi
+
+**Dondurulmuş hayvan ayrımı (ayarlama / test kümesi)**:
+Elle ölçülmüş hayvanların bir kez ayarlama ve test kümelerine bölünmesi (`05_manual/split.json`). Bir hayvanın bütün kesitleri aynı kümededir; atama sonradan hiç değişmez, sonradan gelen hayvan kimliğine göre sabit kuralla eklenir. Test kümesi ayar aramasında kullanılmaz, yalnız kapıda.
+_Avoid_: train/test bölmesi (kesit bazında), rastgele ayrım (her çağrıda değişen)
+
+**Eval kapısı (geçti / kaldı / veri yetmiyor)**:
+Bir değişikliğin (aday) kalıcı olup olmayacağına karar veren karşılaştırma: aday ile mevcut sonuç aynı test kesitlerinde elle ölçüme göre yarışır. Geçti: en az bir ölçümde iyileşme gürültü payından büyük ve hiçbir yerde kötüleşme yok. Kaldı: bir ölçümde ya da eski onaylı sette kötüleşme var, ya da aday kesit düşürmüş. Veri yetmiyor: hayvan az ya da fark gürültü payı içinde; kaç hayvan/kesit daha gerektiğini söyler.
+_Avoid_: ROI kapısı (karo seçen ayrı bir şey)
+
+**Eşli bootstrap**:
+Aynı hayvanlarda aday ve mevcut hatanın farkını alıp hayvanları yerine koyarak binlerce kez yeniden seçerek farkın ne kadar oynadığını ölçme yöntemi. "Eşli": her hayvan kendi farkıyla girer, hayvanlar arası doğal farklar sonucu bozmaz. Kapı studentize türünü (bootstrap-t) kullanır; az hayvanda düz yüzdelik türü gürültüyü iyileşme sanıyor.
+_Avoid_: permütasyon testi, kesit bazında bootstrap
+
+**Güven aralığı**:
+Bir ortalamanın (burada: aday eksi mevcut hata farkının) gerçek değerinin büyük olasılıkla düştüğü aralık. Tamamı sıfırın altındaysa iyileşme, üstündeyse kötüleşme kesindir; sıfırı kapsıyorsa veri karar için yetmiyor.
+_Avoid_: uyum aralığı (o tek tek kesitlerin farkının yayılımıdır)
+
+**Tekrar farkı (başarı çıtası)**:
+Araştırmacının aynı kesiti iki kez ölçtüğünde iki ölçümü arasındaki yüzde fark, ölçüm başına ortalaması. Kapı bu kadarlık hatayı saymaz: programdan araştırmacının kendisinden daha tutarlı olması beklenmez.
+_Avoid_: tolerans (tek başına)
+
+**Eski onaylı set**:
+Daha önce kapıdan geçmiş bir değişikliğin sınandığı test kesitleri (`05_manual/gate_sets.json`). Sonraki adaylar bu setlerin hiçbirinde kötüleşemez: bir yer düzelirken başka bir yer bozulmasın.
+_Avoid_: referans set, regresyon seti

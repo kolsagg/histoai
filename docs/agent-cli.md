@@ -92,3 +92,46 @@ CLI'da onay komutu ve gizli bayrak yoktur; `onaylandı`/`reddedildi` durumunu ya
 ### `histoai roi-accuracy [PROJE] --json`
 
 ROI sınıflandırıcısının doğruluğunu hayvan bazında çapraz doğrulamayla (aynı hayvan hiçbir katmanda hem eğitim hem testte değil) `02_hitl_crops/roi_memory.json` etiketlerinden hesaplar. `summary`: `method` (`classifier` / `not enough labels`), `accuracy` (katmanlar üzerinden havuzlanmış; yetersiz etikette `null`), `n_labels`, `n_animals`, `n_folds`. Etiket sayısı `MIN_LABELS` altındaysa, 2'den az hayvan ya da tek sınıf varsa hata değil `not enough labels` özeti döner (çıkış kodu 0). Katman, hayvan ya da karo bazında değer ve hayvan adı gitmez; yalnız UI ("ROI classifier accuracy") katman doğruluklarını yerelde gösterir. Hayvan, hafıza kaydının `section_id` alanından (`<hayvan>/<kesit>`) alınır; bu biçimde olmayan kayıtlar (`manual`, boş) dışarıda kalır. Proje klasörü yoksa `project_not_found` (3).
+
+### `histoai eval split [PROJE] [--manual CSV] [--map YAML] --json`
+
+Elle ölçülmüş hayvanları (elle ölçüm tablosundaki `hayvan` değerleri) bir kez ayarlama (`tune`) ve test kümelerine ayırır ve `05_manual/split.json`e yazar (hayvan kimlikleri içerir; izin dosyası klasörü ajana kapatır). Ayrım hayvan bazındadır: bir hayvanın bütün kesitleri aynı kümededir.
+
+- İlk çağrı: sabit tohumlu (`SEED`) karıştırma, test payı `TEST_FRACTION` = 0.5 (yukarı yuvarlanır).
+- Sonraki çağrılar var olan hiçbir atamayı değiştirmez. Elle ölçüm tablosuna sonradan eklenen hayvan, `sha256(tohum:hayvan)` değerine göre aynı payla kümelere eklenir (ekleme sırasına bağlı değil). Yeni hayvan yoksa dosyaya dokunulmaz.
+- Sıfırlama komutu yoktur; ayrımı baştan kurmak için araştırmacı dosyayı elle siler.
+
+`summary`: `state` (`created` / `unchanged` / `extended`), `n_tune`, `n_test`, `n_added`, `test_fraction`, `seed`. Hayvan kimliği gitmez. Hatalar: elle ölçüm tablosu yoksa `manual_not_found` (3), okunamıyorsa `manual_bad_format` (2), ilk ayrımda 2'den az hayvan `split_too_few_animals` (3).
+
+### `histoai eval gate [PROJE] --candidate KLASÖR --current KLASÖR [--manual CSV] [--map YAML] --json`
+
+Aday (`--candidate`) ile mevcut (`--current`) analiz klasörlerinin kesit tablolarını (`sections.csv`, iki alt düzeye kadar; aynı kesitte en son koşu) aynı elle ölçüm tablosuyla karşılaştırır. Yalnız **test kümesindeki hayvanlar** ve üç tarafta da bulunan kesitler kullanılır; ayarlama kümesi kapıya girmez. Kod: `src/histoai/eval/gate.py`.
+
+Hesap:
+
+- Kesit hatası: `|program - elle| / |elle| * 100` (tekrar ölçümleri kesit başına ortalanır; elle değeri 0 olan kesit atlanır).
+- Tekrar ölçümü varsa (aynı hayvan, kesit, ölçüm için birden çok satır) çıta `threshold` = araştırmacının tekrar farkı: tekrarlı kesitlerde `(en büyük - en küçük) / ortalama * 100`, ölçüm başına ortalama (bütün elle ölçülmüş hayvanlardan). Kesit hatası `max(0, hata - threshold)` olur: araştırmacının kendi tekrar farkı içindeki hata ne iyileşme ne kötüleşme sayılır. Tekrar yoksa `threshold` `null`, çıta 0.
+- Hayvan başına ortalama kesit hatası; fark `d = aday - mevcut` (negatif = aday daha iyi).
+- Eşli bootstrap: hayvanlar yerine koyarak `n_bootstrap` = 10000 kez yeniden seçilir (sabit tohum, aynı girdi aynı sonucu verir); ortalama d için studentize (bootstrap-t) güven aralığı `[ci_low, ci_high]`. Düz yüzdelik aralık seçilmedi: 6 hayvanlık benzetimde sıfır etkide "iyileşme" kararını hedefin yaklaşık 5 katı sıklıkta veriyordu.
+- Aralık düzeyi `ci_level` = 1 - 0.05 / k (Bonferroni; k = yeterli hayvanı olan ölçüm sayısı): birden çok ölçümden birinin şans eseri iyileşmesi kapıyı geçirmesin.
+- Asgari hayvan `min_animals` = 6 test hayvanı (ölçüm başına).
+
+Ölçüm başına `change`: `better` (`ci_high < 0`), `worse` (`ci_low > 0`), `no_change` (aralık sıfırı kapsıyor), `too_few_animals`.
+
+Karar (`decision`) ve gerekçe (`reasons`):
+
+| Karar | Ne zaman | `reasons` | Çıkış kodu |
+|---|---|---|---|
+| `kaldı` | bir ölçümde `worse`; kayıtlı bir eski sette `worse`; adayda mevcut sonucun test kesitlerinden biri eksik | `worse_measurement`, `worse_old_set`, `missing_sections` | 4 |
+| `veri yetmiyor` | kötüleşme yok ama bir ölçümde test hayvanı 6'dan az, ya da hiçbir ölçüm `better` değil | `too_few_animals` / `ci_covers_zero` | 4 |
+| `geçti` | en az bir ölçüm `better`, hiçbiri `worse`, hepsinde yeterli hayvan, hiçbir eski sette kötüleşme yok | `improved` | 0 |
+
+Çıkış kodu yalnız `geçti`te 0'dır: `veri yetmiyor` da değişikliği kalıcı yapmaz, belirsiz sonuç başarı sanılmasın diye 4 verir; hangisi olduğu `summary.decision`dadır.
+
+**Eski onaylı setler.** `geçti` kararında o kapının test kesitleri `05_manual/gate_sets.json`e set olarak eklenir (aynı set ikinci kez eklenmez). Sonraki her kapıda aday her setle ayrıca karşılaştırılır; bir sette herhangi bir ölçüm `worse` ise karar `kaldı` (`worse_old_set`). Setin bir ölçümünde 6'dan az hayvan varsa o ölçüm o sette denetlenemez. `old_sets`: `n_sets`, `n_checked` (en az bir ölçümü denetlenen set), `n_worse`.
+
+**Kaç ölçüm daha.** Ölçüm başına `more_test_animals`: az hayvanda `6 - n`; aralık sıfırı kapsıyor ve aday ortalamada iyiyse, aralık yarı genişliğinin `1/sqrt(n)` ile daraldığı varsayımıyla `n * (yarı genişlik / |ortalama fark|)^2 - n` (kaba yaklaşım); aday ortalamada iyi değilse `null` (daha çok veri iyileşme göstermez). Üst düzeyde `veri yetmiyor` iken `more_animals` = gereken ek test hayvanı / `test_fraction` (yeni hayvanların yarısı ayarlama kümesine düşer: elle ölçülecek yeni hayvan sayısı), `more_sections` = `more_animals` x test hayvanı başına ortalama kesit. Yeni hayvanlar ölçüldükten sonra `histoai eval split` onları kümelere ekler.
+
+`summary` (ajana yalnız bunlar gider): `decision`, `reasons`, `measurements[]` (`measurement`, `n_animals`, `n_sections`, `current_error`, `candidate_error` (hayvanlar üzerinden ortalama çıta üstü yüzde hata; 6'dan az hayvanda yazılmaz), `ci_low`, `ci_high` (yüzde puan), `change`, `direction` (aday `over` / `under` ölçüyor), `threshold`, `more_test_animals`), `n_test_animals`, `n_unassigned_animals` (elle ölçülmüş ama ayrıma eklenmemiş hayvan: `eval split` çalıştırılmalı), `n_sections_missing`, `old_sets`, `more_animals`, `more_sections`, `ci_level`, `n_bootstrap`, `min_animals`. Hayvan ya da kesit kimliği ve hayvan/kesit bazında değer gitmez.
+
+Hatalar: ayrım yoksa `split_not_found` (3), aday ya da mevcut klasörde koşu yoksa `not_found` (3), elle ölçüm hataları `eval compare` ile aynı, hiçbir test kesiti eşleşmiyorsa `eval_no_match` (3).
