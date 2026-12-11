@@ -259,3 +259,13 @@ def test_gate_human_output_shows_decision_and_exit_code(tmp_path: Path) -> None:
     res = runner.invoke(app, ["eval", "gate", str(tmp_path), "--candidate", str(cand), "--current", str(cur)])
     assert res.exit_code == 4 and "gate: kaldı (worse_measurement)" in res.stdout and "capillary_density" in res.stdout
     assert "worse  error" not in res.stdout and "CI [" not in res.stdout
+
+
+@pytest.mark.parametrize("which", ["candidate", "current"])
+def test_gate_refuses_runs_outside_the_analysis_folder(tmp_path: Path, which: str) -> None:
+    # ajan 01_analysis'e yazamaz; başka bir klasöre koyduğu sahte koşuyu kapıya okutamamalı
+    cand, cur, truth = _scenario(tmp_path, CUR)
+    fake = _write_run(tmp_path / "sahte", truth, CUR)
+    res = _gate(tmp_path, *((fake, cur) if which == "candidate" else (cand, fake)))
+    env = assert_agent_safe(res.stdout, _write_sheet(tmp_path, truth), extra_paths=[tmp_path], stderr=res.stderr)
+    assert res.exit_code == 2 and env["error"]["code"] == "run_outside_analysis"

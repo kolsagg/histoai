@@ -216,3 +216,15 @@ def test_compare_uses_only_the_latest_run_and_never_mixes_runs(project: dict) ->
     s = _safe(project, res)["summary"]
     assert s["status"] == "veri yetmiyor"
     assert all(m["n_sections"] == 1 and "percent_error" not in m for m in s["measurements"])
+
+
+def test_compare_ignores_a_run_planted_outside_the_analysis_folder(project: dict) -> None:
+    # ajan 01_analysis'e yazamaz; proje kökünde başka bir klasöre koyduğu sahte koşu sayılmamalı
+    fake = project["root"] / "sahte"
+    fake.mkdir()
+    sec = pd.read_csv(project["run"] / "sections.csv", dtype={"animal_id": str, "section_id": str})
+    sec.assign(csa_um2_mean=sec["csa_um2_mean"] * 2).to_csv(fake / "sections.csv", index=False)
+    old = (project["run"] / "sections.csv").stat().st_mtime
+    os.utime(fake / "sections.csv", (old + 10, old + 10))
+    by = {m["measurement"]: m for m in _safe(project, _compare(project))["summary"]["measurements"]}
+    assert by["csa"]["percent_error"] == pytest.approx(30.0, abs=1e-3)

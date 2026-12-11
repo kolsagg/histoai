@@ -40,6 +40,19 @@ def _project(root: Path):  # noqa: ANN202 - ui.core ağır; yalnız eval komutun
     return paths, paths.root / PROJECT_SUBDIRS["manual"]
 
 
+def analysis_dir(root: Path, *runs: Path) -> Path:
+    """Projenin analiz klasörü; verilen koşu klasörleri onun dışındaysa ``run_outside_analysis``.
+
+    Ajan 01_analysis'e dosya araçlarıyla yazamaz (project_permissions); eval yalnız oradaki koşuları okursa
+    ajanın başka bir klasöre koyduğu sahte koşu ölçümlere girmez."""
+    from histoai.ui.core import PROJECT_SUBDIRS
+
+    out = Path(root).expanduser().resolve() / PROJECT_SUBDIRS["analysis"]
+    if not all(Path(r).expanduser().resolve().is_relative_to(out) for r in runs):
+        raise AgentError("run_outside_analysis")
+    return out
+
+
 def write_template(root: Path) -> dict[str, Any]:
     """Boş elle ölçüm tablosu ve eşleme dosyası; var olan dosyanın üstüne yazmaz."""
     _, manual_dir = _project(root)
@@ -87,7 +100,7 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
     from histoai.eval.split import SPLIT_NAME
     from histoai.eval.suggest import _excluded_animals
 
-    runs = find_analysis_runs(Path(root))
+    runs = find_analysis_runs(analysis_dir(root))
     if not runs:
         raise AgentError("not_found")
     _, manual_dir = _project(root)

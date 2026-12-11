@@ -782,6 +782,9 @@ def eval_gate(
     from histoai.eval.gate import gate_exit_code, gate_project
 
     def run() -> tuple:
+        from histoai.eval.project import analysis_dir
+
+        analysis_dir(path, candidate, current)  # sahte koşu: yalnız 01_analysis altındaki koşular
         out = gate_project(path, candidate, current, manual, column_map)
         return out, None, gate_exit_code(out)
 

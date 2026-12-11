@@ -19,7 +19,7 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
 from histoai.agent.contract import AgentError
-from histoai.eval.project import _project
+from histoai.eval.project import _project, analysis_dir
 from histoai.eval.tables import PROGRAM_COLUMNS
 
 POINTS_NAME = "capillary_points.csv"
@@ -90,7 +90,7 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     from histoai.eval.split import SPLIT_NAME
     from histoai.eval.suggest import _excluded_animals
 
-    runs = find_analysis_runs(Path(root))
+    runs = find_analysis_runs(analysis_dir(root))
     if not runs:
         raise AgentError("not_found")
     _, manual_dir = _project(root)

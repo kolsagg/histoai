@@ -45,6 +45,9 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
     "manual_not_found": (ExitCode.NOT_FOUND, "No manual measurement table (or the given column map) found.",
                          "Run `histoai eval template` and ask the researcher to fill "
                          "05_manual/manual_measurements.csv, or pass --manual / --map."),
+    "run_outside_analysis": (ExitCode.BAD_ARGS, "Analysis runs must be inside the project's 01_analysis/ folder.",
+                             "Pass run folders under 01_analysis/, or ask the researcher to run the analysis "
+                             "from the UI."),
     "manual_outside_project": (ExitCode.BAD_ARGS, "The manual table and the column map must be inside the "
                                "project's 05_manual/ folder.",
                                "Leave out --manual / --map to use 05_manual/, or ask the researcher to put the "
