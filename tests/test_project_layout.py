@@ -101,8 +101,10 @@ def test_project_gets_deny_rules(tmp_path: Path) -> None:
     for rule in ("Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(~/.histoai/**)", "Edit(~/.histoai/**)",
                  "Read(/.histoai/candidates/**)"):
         assert rule in deny, rule
-    for name in (v for k, v in core.PROJECT_SUBDIRS.items() if k != "models"):
+    for name in core.PROJECT_SUBDIRS.values():
         assert any(name in r for r in deny), name
+    # model kaydı: model.json eğitim hayvanlarını ve veri yolunu tutar, best.json varsayılan modeli seçer (D1)
+    assert "Read(/03_models/**)" in deny and "Edit(/03_models/**)" in deny
     assert any(r.endswith(".lif)") for r in deny) and any(r.endswith(".ome.tif)") for r in deny)
 
 

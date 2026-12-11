@@ -117,11 +117,13 @@ def test_not_enough_data_keeps_the_proposal_runnable(tmp_path: Path, monkeypatch
 @pytest.mark.parametrize(("errs", "best"), [(BETTER, "v002"), (WORSE, None)])
 def test_passing_model_proposal_advances_best_and_failing_does_not(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                    errs: dict, best: str | None) -> None:
-    # kayıttaki "best" yalnız onaylı önerinin kapıdan geçmesiyle ilerler (F2)
+    # kayıttaki "best" yalnız onaylı önerinin kapıdan geçmesiyle ilerler (F2); ajanın kabuğunda (ortam değişkeni
+    # yok) kayıt projenin 03_models'i, UI'nin okuduğu kayıt (D2)
     from histoai.hitl.registry import ModelRegistry
+    from histoai.ui.core import ProjectPaths
 
-    monkeypatch.setenv("HISTOAI_MODELS_DIR", str(tmp_path / "modeller"))
-    reg = ModelRegistry(tmp_path / "modeller")
+    monkeypatch.delenv("HISTOAI_MODELS_DIR", raising=False)
+    reg = ModelRegistry(ProjectPaths(tmp_path).models)
     for i in range(2):
         (tmp_path / f"w{i}.bin").write_bytes(bytes([i]))
         reg.register("wga_ib4", "heart", tmp_path / f"w{i}.bin", {}, move=False)
@@ -258,9 +260,10 @@ def test_floating_model_ref_is_pinned_before_the_run_and_only_that_version_becom
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # "latest" kapı koşusu sırasında yeni bir modele kayarsa kapıdan geçmemiş model best olmamalı (F2)
     from histoai.hitl.registry import ModelRegistry
+    from histoai.ui.core import ProjectPaths
 
-    monkeypatch.setenv("HISTOAI_MODELS_DIR", str(tmp_path / "modeller"))
-    reg = ModelRegistry(tmp_path / "modeller")
+    monkeypatch.delenv("HISTOAI_MODELS_DIR", raising=False)
+    reg = ModelRegistry(ProjectPaths(tmp_path).models)
 
     def register(i: int) -> None:
         (tmp_path / f"w{i}.bin").write_bytes(bytes([i]))

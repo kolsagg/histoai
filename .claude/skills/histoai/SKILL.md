@@ -11,6 +11,8 @@ histoai fare kalp/kas/yağ histoloji görüntülerini sayısal ölçer. Sen öl�
 
 Görüntü ve analiz sonuç verisi sana gelmez. Şunları açma, okuma, hashleme, listeleme: görüntü ve veri dosyaları (`.png .jpg .tif .lif .czi .zarr .npy .npz .h5`), `01_analysis/`, `04_results/`, `05_manual/`, `.histoai/` ve `test_*-FLR/`, `runs/`. İzin dosyası (deny kuralları) bunları kapatır; kapalı bir yola kabuktan dolanarak da girme. Veriyi yalnız `--json` çıktısından, sana açılan alanlarla gör. Kesit adı yerine `kesit-NN` kodu kullan.
 
+Claude Code proje kök klasöründe başlatılmış olmalı (çalışma klasörü = proje kökü). İzin dosyasındaki (`<proje>/.claude/settings.json`) deny kuralları proje köküne bağlı `/yol` kalıplarıdır; Claude Code başka bir klasörde açıldıysa bu kurallar çalışmaz: komut koşmadan dur ve araştırmacıya söyle. `03_models/` (model kaydı) da kapalıdır.
+
 ## `--json` destekleyen komutlar
 
 Yalnız şu komutlar `--json` alır: `status`, `explain`, `propose`, `proposals`, `proposal-run`, `roi-accuracy`, `analyze` ve `eval` altındakilerin hepsi (`template`, `compare`, `split`, `suggest`, `points`, `gate`). `--json` almayan komutları (`aggregate`, `export-results`, `inspect`, `hitl`, `convert`, `ui` ...) çalıştırma: çıktıları kesit adı ve ölçüm değeri taşır. `analyze` yalnız araştırmacı isterse çalışır; `--json` ile zarfta yalnız `run_id` ve başarılı/hatalı kesit sayısı gelir.

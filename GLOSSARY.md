@@ -108,3 +108,7 @@ _Avoid_: deneme koşusu
 **Onay imzası**:
 UI'da verilen onay/ret kararının, proje klasörü dışında duran gizli bir anahtarla mühürlenmesi (HMAC). Öneri dosyası sonradan elle değişir ya da onay uydurulursa mühür tutmaz ve öneri koşturulmaz.
 _Avoid_: onay bayrağı
+
+**Kapıdan geçen model (best)**:
+Projenin model kaydında (`03_models`) eval kapısından en son geçen model sürümü; ayar verilmezse analiz bunu kullanır. İşaretçisi (`best.json`) onay anahtarıyla mühürlüdür; mühürsüz ya da değişmiş işaretçi yok sayılır ve analiz yerleşik modele (cyto3) döner.
+_Avoid_: en iyi model (kapıdan bağımsız sıralama sanılır), latest

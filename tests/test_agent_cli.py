@@ -152,6 +152,28 @@ def test_json_mode_sends_logs_and_warnings_to_project_log_not_stderr(project: Pa
     assert "live preview disabled for" in log and "cannot read" in log and "progress" in log
 
 
+def test_json_log_goes_to_the_target_project_not_the_working_folder(project: Path, study: Path, tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    # ajan herhangi bir yerde 01_analysis açıp oradan komut koşarsa günlük (hata metni) oraya düşmemeli (D3)
+    import logging
+
+    from histoai.agent import collect_status
+
+    def noisy(path: Path) -> dict:
+        logging.getLogger("histoai.engine").warning("secret detail")
+        return collect_status(path)
+
+    monkeypatch.setattr("histoai.agent.collect_status", noisy)
+    decoy = tmp_path / "decoy"
+    (decoy / "01_analysis").mkdir(parents=True)
+    monkeypatch.chdir(decoy)
+    assert runner.invoke(app, ["status", str(project), "--json"]).exit_code == 0
+    assert "secret detail" in (project / "01_analysis" / "agent.log").read_text(encoding="utf-8")
+    # hedef proje değilse (01_analysis yok) günlük atılır, çalışma klasörüne de yazılmaz
+    assert runner.invoke(app, ["status", str(project / "01_analysis"), "--json"]).exit_code == 0
+    assert not (decoy / "01_analysis" / "agent.log").exists()
+
+
 def test_exit_codes_are_fixed() -> None:
     """docs/agent-cli.md ile aynı tablo; sürümler arasında değişmez."""
     from histoai.agent import ExitCode

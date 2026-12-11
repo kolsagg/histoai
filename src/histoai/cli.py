@@ -32,10 +32,11 @@ class _AgentGroup(TyperGroup):
         argv = list(sys.argv[1:] if args is None else args)
         if "--json" not in argv:
             return super().main(args, prog_name, complete_var, standalone_mode, **extra)
-        from histoai.agent.json_mode import json_main
+        from histoai.agent.json_mode import json_main, target_project
 
         command = argv[0] if argv and argv[0] in self.commands else "unknown"  # ajana yalnız kayıtlı komut adı
-        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command)
+        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command,
+                  target_project(self, argv))
 
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, cls=_AgentGroup,
@@ -256,7 +257,8 @@ def analyze(
     model: Annotated[str | None, typer.Option(
         help="Cellpose model: registry ref (wga_ib4/heart/v002, .../latest), built-in name or weights file. "
         "Implies --backend cellpose")] = None,
-    models_dir: Annotated[Path | None, typer.Option(help="Model registry root (else HISTOAI_MODELS_DIR, ./models)")] = None,
+    models_dir: Annotated[Path | None, typer.Option(help="Model registry root (else HISTOAI_MODELS_DIR, else <project>/03_models "
+                                                  "when the sheet is a project's sample_sheet.csv, else ./models)")] = None,
     animal: Annotated[list[str] | None, typer.Option(help="Only these animal IDs (repeatable)")] = None,
     reader: ReaderOpt = "auto",
     workers: Annotated[int, typer.Option(help="dask threads for reading")] = 4,
@@ -303,9 +305,15 @@ def analyze(
                         live, live_every, False)
         typer.echo(f"next: histoai aggregate {' '.join(str(out_dir / st) for st in stains)} --out {out_dir / 'aggregate'}")
         return
+    from histoai.hitl.registry import ENV_MODELS_DIR, project_models_dir
     from histoai.proposals.defaults import project_defaults
-    from histoai.ui.core import merge
+    from histoai.ui.core import ProjectPaths, merge
 
+    # model kaydı ayarlar kurulmadan seçilir: varsayılan model (kapıdan geçen best) bu kayıttan çözülür
+    if models_dir:
+        os.environ[ENV_MODELS_DIR] = str(models_dir)
+    elif sheet.name == ProjectPaths(sheet.parent).sample_sheet.name:  # proje kökündeki liste: kayıt projenin
+        os.environ[ENV_MODELS_DIR] = str(project_models_dir(sheet.resolve().parent))
     with agent_errors():  # proje varsayılanları (kapıdan geçen öneriler, numune listesinin klasöründe) --params'ın altında
         p = merge(project_defaults(sheet.parent, stain), p)
     if backend:
@@ -317,10 +325,8 @@ def analyze(
         typer.echo(f"--backend/--model do not apply to the {stain} plugin", err=True)
         raise typer.Exit(2)
     if model:
-        from histoai.hitl.registry import ENV_MODELS_DIR, ModelRegistry, is_registry_ref
+        from histoai.hitl.registry import ModelRegistry, is_registry_ref
 
-        if models_dir:
-            os.environ[ENV_MODELS_DIR] = str(models_dir)
         if is_registry_ref(model):
             try:
                 model = "registry:" + ModelRegistry().resolve(model).ref  # pin "latest" in the snapshot
