@@ -13,7 +13,7 @@ Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve h
 | `metadata/` | `SampleSheet` / `SampleRecord` (CSV/YAML), hayvan ve kesit doğrulaması | pydantic | `core/engine` |
 | `core/` | ayarlar, cihaz seçimi (MPS/CUDA/CPU), provenance (koşu kaydı), karolama (`tiling.py`), motor (`engine.py`), renk matematiği (`color.py`) | numpy, scipy, dask | `plugins/`, `qc/` |
 | `plugins/` | boya başına analiz: `wga_ib4`, `sirius_red`, `laminin_csa`, `adipocyte_area`; kayıt defteri `registry.py`, ortak mozaik tabanı `mosaic_base.py` | scikit-image, isteğe bağlı Cellpose | `core/engine`, `smart_roi` |
-| `plugins/wga_ib4/roi_gate.py` + `smart_roi.py` | ROI kapısı: karoyu analize alıp almamaya karar verir; Ollama `qwen3-vl:8b` + `roi_memory.json` (koddan çıkarıldı: kapı varsayılan açık) | Ollama HTTP | `plugins/wga_ib4` |
+| `plugins/wga_ib4/roi_gate.py` + `smart_roi.py` | ROI kapısı: karoyu analize alıp almamaya karar verir; yerel scikit-learn sınıflandırıcı (`roi_classifier.py`, `roi_memory.json` tıklamalarından; az etikette kural tabanlı) | scikit-learn | `plugins/wga_ib4` |
 | `qc/` | kalibre ölçek çubuklu QC görselleri, küçük resimler, canlı ilerleme | pillow | `core/engine` |
 | `aggregate/` | kesit -> hayvan (`animal.py`), çok organlı master tablo, Prism CSV, korelasyonlar (`master.py`, `export.py`) | pandas, pyarrow | `plugins/` çıktıları |
 | `hitl/` | kırpık dışa aktarma, hayvan bazlı train/val bölme, Cellpose eğitimi/eval, model kayıt defteri (`models/<stain>/<organ>/vNNN/`), Napari widget'ları | cellpose, torch, napari | `plugins/`, `models/` |
@@ -33,7 +33,7 @@ Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve h
 Arkadaşın Mac'inde yerel venv (`pip install -e ".[lif,dev,ml,gui,ui]"`). Dağıtım yok; değişiklik repodan çekilerek ulaşır (koddan çıkarıldı). Geri alma: git. Bu kopya Windows'ta `~/dev/histoai` (çalışma kopyası), özel GitHub reposu kolsagg/histoai.
 
 ## Build vs buy
-- Hazır: bioio/readlif (okuma), Cellpose (isteğe bağlı segmentasyon), Napari (inceleme), Streamlit (arayüz), Ollama (yerel LLM).
+- Hazır: bioio/readlif (okuma), Cellpose (isteğe bağlı segmentasyon), Napari (inceleme), Streamlit (arayüz).
 - Kendi yazılan: karolama motoru, boya eklentileri, birleştirme, HITL akışı, Prism/korelasyon çıktıları.
 
 ## Deferred / planned

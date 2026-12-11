@@ -13,8 +13,8 @@ from lif_writer import write_lif  # noqa: E402
 
 from histoai.fixtures import SectionParams, write_fixture_set  # noqa: E402
 
-# The Smart ROI gate (Qwen-VL via a local Ollama) is off for the suite; tests/test_smart_roi.py
-# turns it on with a fake referee. Set here so `histoai analyze` subprocesses inherit it.
+# The Smart ROI gate is off for the suite (test_smart_roi.py turns it on); set here so
+# `histoai analyze` subprocesses inherit it.
 os.environ.setdefault("HISTOAI_SMART_ROI", "off")
 
 SMALL = SectionParams(height_px=512, width_px=512, pixel_size_um=0.5)

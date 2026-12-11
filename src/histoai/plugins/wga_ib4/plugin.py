@@ -22,7 +22,7 @@ pixels), then the label images are fused geometrically. Per section:
 8. QC overlays + tables.
 
 Before step 1 (``use_smart_roi``), the Smart ROI gate (:mod:`histoai.plugins.wga_ib4.roi_gate`)
-scores tissue tiles with the ROI memory + Qwen-VL and removes longitudinal fibres, papillary
+scores tissue tiles with a local classifier (ROI memory clicks) and removes longitudinal fibres, papillary
 muscle, lumen voids and tissue folds from every later step.
 
 Ratio definition: capillaries whose centre is in the ROI divided by myocyte profiles (≥ the
@@ -259,7 +259,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
 
         calib = [read_tile(img, t) for t in grid.sample(p.tiling.calibration_tiles)]
 
-        # 0. Smart ROI gate: before any Cellpose/MPS model is created (Ollama is unloaded inside)
+        # 0. Smart ROI gate: before any Cellpose/MPS model is created 
         sroi = self._smart_roi_gate(img, idx, px, sample, out_dir, notes)
         skip = sroi.skip_tiles(grid)
         seg = self._segmenter(px, idx["WGA"], device.name)
