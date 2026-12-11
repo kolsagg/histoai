@@ -15,6 +15,7 @@ applied identically to every tile, so tiling cannot change the result.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import numpy as np
@@ -233,6 +234,8 @@ class ClassicalCardiomyocyteSegmenter:
         self.p, self.px, self.c = p, pixel_um, wga_index
         self.threshold: float | None = (
             None if p.membrane_threshold in ("otsu", "midpoint") else float(p.membrane_threshold))
+        # yumuşatılmış WGA -> doku maskesi (eklenti verir); dışındaki pikseller hücre olamaz (F3)
+        self.tissue_fn: Callable[[np.ndarray], np.ndarray] | None = None
 
     def _sm(self, wga: np.ndarray) -> np.ndarray:
         return _smooth(wga, self.p.smooth_sigma_um / self.px)
@@ -249,11 +252,15 @@ class ClassicalCardiomyocyteSegmenter:
         """WGA channel alone (2-D grayscale) -> ``cm_labels``."""
         if self.threshold is None:
             raise RuntimeError("calibrate() first")
-        membrane = self._sm(wga) > self.threshold
+        sm = self._sm(wga)
+        membrane = sm > self.threshold
         # isolated bright specks (noise, puncta) inside a cell would carve a hole into the
         # distance map and split the cell; the membrane network itself is large and connected
         membrane = _drop_small(membrane, int(math.ceil(self.p.speck_um2 / self.px**2)))
         interior = ndi.binary_opening(~membrane, disk(_um_to_px(OPEN_RADIUS_UM, self.px)))
+        tissue = self.tissue_fn(sm) if self.tissue_fn is not None else None
+        if tissue is not None:
+            interior &= tissue
         dist = ndi.distance_transform_edt(interior)
         # 8-connected: distance ridges of oblique cells are only diagonally connected; a
         # 4-connected labelling would turn one ridge into many seeds and slice the cell.
@@ -264,6 +271,10 @@ class ClassicalCardiomyocyteSegmenter:
         hmax = ndi.binary_dilation(hmax, disk(max(1, int(round(1.0 / self.px))))) & interior
         seeds, _ = ndi.label(hmax, structure=eight)
         lab = watershed(-dist, seeds, mask=interior)
+        if tissue is not None:
+            # membransız doğrudan cama/yırtığa değen hücre kesilmiş profildir (görüntü kenarı gibi)
+            cut = np.unique(lab[ndi.binary_dilation(~tissue, eight)])
+            lab = np.where(np.isin(lab, cut[cut > 0]), 0, lab)
         min_px = int(self.p.min_object_um2 / self.px**2)
         return _drop_small(lab, min_px)
 
