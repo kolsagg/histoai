@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,16 +46,31 @@ def render_overlay(
     contour_color: RGB = (255, 255, 255),
     legend: Sequence[tuple[str, RGB]] = (),
     um_per_px: float | None = None,
+    dashed_categories: Collection[int] = (),
+    dash_px: int = 3,
+    dim: float = 0.8,
 ) -> np.ndarray:
     """Outline each label in its category colour, add point markers, ROI contour and legend.
 
-    ``label_category[label_id]`` gives a category code; 0 = not drawn.
+    ``label_category[label_id]`` gives a category code; 0 = not drawn. Categories in
+    ``dashed_categories`` (e.g. rejected candidates) are drawn dashed (checkerboard of
+    ``dash_px`` cells, so horizontal, vertical and diagonal edges all break up) and dimmed
+    (``dim`` = colour weight blended over the image).
     """
     out = base.copy()
     bounds = find_boundaries(labels, mode="inner")
     cats = label_category[np.clip(labels, 0, len(label_category) - 1)]
+    dash = None
+    if dashed_categories:
+        yy, xx = np.indices(labels.shape)
+        dash = ((yy // dash_px + xx // dash_px) % 2) == 0
     for code, color in category_colors.items():
-        out[bounds & (cats == code)] = color
+        m = bounds & (cats == code)
+        if dash is not None and code in dashed_categories:
+            m &= dash
+            out[m] = (out[m].astype(np.float32) * (1 - dim) + np.asarray(color, np.float32) * dim).astype(out.dtype)
+        else:
+            out[m] = color
     if contour is not None:
         out[find_boundaries(contour, mode="inner")] = contour_color
     pil = Image.fromarray(out)

@@ -1,5 +1,7 @@
-.venv/
 __pycache__/
-*.lif
-*.zarr/
-.DS_Store
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.ome.zarr/
+_runs/

@@ -11,9 +11,9 @@ from PIL import Image, ImageDraw
 
 from histoai.io.models import SeriesInfo
 
-_COLORS = {"WGA": (0, 255, 0), "IB4": (255, 0, 255), "DAPI": (0, 128, 255),
-           "CD31": (255, 0, 0)}
-_FALLBACK = [(0, 255, 0), (255, 0, 255), (0, 128, 255), (255, 255, 0), (0, 255, 255)]
+_COLORS = {"WGA": (255, 0, 0), "IB4": (0, 255, 0), "DAPI": (0, 0, 255), "Red": (255, 0, 0), "Green": (0, 255, 0), "Blue": (0, 0, 255),
+           "CD31": (0, 255, 0)}
+_FALLBACK = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255)]
 
 
 def preview_level_for(info: SeriesInfo, max_px: int) -> int:
@@ -21,7 +21,7 @@ def preview_level_for(info: SeriesInfo, max_px: int) -> int:
     return max(0, math.ceil(math.log2(longest / max_px))) if longest > max_px else 0
 
 
-def composite_rgb(planes: np.ndarray, info: SeriesInfo, pct: tuple[float, float] = (1, 99.7),
+def composite_rgb(planes: np.ndarray, info: SeriesInfo, pct: tuple[float, float] = (25, 99.7),
                   ) -> np.ndarray:
     """(C, Y, X) -> (Y, X, 3) uint8 using per-channel percentile stretch and additive colour."""
     if info.is_rgb:
@@ -33,7 +33,7 @@ def composite_rgb(planes: np.ndarray, info: SeriesInfo, pct: tuple[float, float]
         p = planes[i].astype(np.float32)
         lo, hi = np.percentile(p, pct)
         norm = np.clip((p - lo) / max(hi - lo, 1e-6), 0, 1)
-        color = _COLORS.get(ch.name, _FALLBACK[i % len(_FALLBACK)])
+        color = _COLORS.get(getattr(ch, "role", None)) or _COLORS.get(ch.name) or _FALLBACK[i % len(_FALLBACK)]
         out += norm[..., None] * np.asarray(color, np.float32)
     return np.clip(out, 0, 255).astype(np.uint8)
 

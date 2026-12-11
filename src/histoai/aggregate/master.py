@@ -293,7 +293,7 @@ def aggregate_runs(sources: Sequence[Path], out_dir: Path, *, group_order: Seque
     master_all = wide(long, None, qc=True)
     for name, df in {"animal_long": long, "animal_master": master, "animal_master_all": master_all}.items():
         df.to_parquet(out_dir / f"{name}.parquet", index=False)
-        if name != "animal_master_all":
+        if True:
             df.to_csv(out_dir / f"{name}.csv", index=False)
     prism, summ = prism_tables(master, feats, out_dir / "prism", group_order)
     organs = {f.split(".")[0] for f in feats}

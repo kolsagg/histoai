@@ -16,15 +16,19 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import dask.array as da
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
+from histoai.core.tiling import TileCallback, TileGrid
 from histoai.io.models import SeriesInfo
 from histoai.metadata.schema import Organ, SampleRecord
+
+if TYPE_CHECKING:
+    from histoai.qc.live_progress import TileProgress
 
 
 class PluginError(RuntimeError):
@@ -62,6 +66,22 @@ class BaseStainAnalyzer(ABC):
             self.params = self.Params.model_validate(params)
         else:
             self.params = params
+        self.live: TileProgress | None = None
+        """Set by the engine while a section runs; plugins report tiled passes through
+        :meth:`tile_hook` so the live preview can paint finished tiles. ``None`` = off."""
+
+    def tile_hook(self, stage: str, grid: TileGrid, *, paint: bool = True) -> TileCallback | None:
+        """``on_tile`` callback for :func:`histoai.core.tiling.run_tiled` (``None`` when no live
+        preview is attached). ``paint=False`` for secondary passes: counters only."""
+        live = self.live
+        if live is None:
+            return None
+        live.begin_stage(stage, grid.n_tiles, paint=paint)
+
+        def on_tile(tile, n_objects: int, empty: bool) -> None:  # noqa: ANN001
+            live.tile_done(tile.core, n_objects, empty)
+
+        return on_tile
 
     def channel_names(self) -> dict[str, str]:
         """Role -> canonical channel name. Override when params rename channels."""

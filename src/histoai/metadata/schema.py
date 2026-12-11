@@ -145,19 +145,29 @@ class SampleSheet(BaseModel):
         if suffix in {".csv", ".tsv"}:
             df = pd.read_csv(path, sep="\t" if suffix == ".tsv" else ",", dtype=str,
                              keep_default_na=False, comment="#")
-            rows = [{k: (v if v != "" else None) for k, v in r.items()} for r in df.to_dict("records")]
-        elif suffix in {".yaml", ".yml"}:
+            return cls.from_frame(df, base_dir=path.parent)
+        if suffix in {".yaml", ".yml"}:
             data = yaml.safe_load(path.read_text())
-            rows = data["samples"] if isinstance(data, dict) else data
-        else:
-            raise ValueError(f"Unsupported sample sheet format: {path.suffix}")
+            return cls.from_records(data["samples"] if isinstance(data, dict) else data, base_dir=path.parent)
+        raise ValueError(f"Unsupported sample sheet format: {path.suffix}")
+
+    @classmethod
+    def from_frame(cls, df: pd.DataFrame, base_dir: Path | None = None) -> SampleSheet:
+        """Validate a table (e.g. an edited spreadsheet); empty cells mean "not set"."""
+        def blank(v: Any) -> bool:
+            return v is None or (isinstance(v, float) and pd.isna(v)) or (isinstance(v, str) and not v.strip())
+        rows = [{k: (None if blank(v) else v) for k, v in r.items()} for r in df.to_dict("records")]
+        return cls.from_records(rows, base_dir=base_dir)
+
+    @classmethod
+    def from_records(cls, rows: list[dict[str, Any]], base_dir: Path | None = None) -> SampleSheet:
         sheet = cls.model_validate({"samples": rows})
-        # Relative file paths are relative to the sheet, not the working directory.
-        for s in sheet.samples:
-            if not s.file.is_absolute():
-                s.file = (path.parent / s.file).resolve()
-            if s.roi_mask is not None and not s.roi_mask.is_absolute():
-                s.roi_mask = (path.parent / s.roi_mask).resolve()
+        if base_dir is not None:  # relative paths are relative to the sheet, not the working directory
+            for s in sheet.samples:
+                if not s.file.is_absolute():
+                    s.file = (Path(base_dir) / s.file).resolve()
+                if s.roi_mask is not None and not s.roi_mask.is_absolute():
+                    s.roi_mask = (Path(base_dir) / s.roi_mask).resolve()
         return sheet
 
     def to_frame(self) -> pd.DataFrame:

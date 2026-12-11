@@ -1,0 +1,18 @@
+# Used when running `streamlit run src/histoai/ui/app.py` from the repo root.
+# `histoai ui` passes the same settings as command-line flags, so it works from any folder.
+[server]
+address = "localhost"
+fileWatcherType = "none"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#4FC3F7"
+backgroundColor = "#0E1117"
+secondaryBackgroundColor = "#1A1F2B"
+textColor = "#E6E6E6"
+
+[client]
+toolbarMode = "minimal"

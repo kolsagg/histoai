@@ -363,7 +363,7 @@ def test_napari_widgets_live(crops: Path, psr_sheet: Path, tmp_path: Path) -> No
         w = crop_review_widget(viewer, session)
         assert "corrected (edit me)" in [layer.name for layer in viewer.layers]
         viewer.layers["corrected (edit me)"].data[:5, :5] = 0
-        w[2].clicked.emit()  # "Save corrected"
+        w[2].clicked.emit()  # "Save corrected" (w[0] = info, w[1] = "Save corrected + next")
         assert (work / session.crop_id / CORRECTED).exists()
         sheet = tmp_path / "s.csv"
         df = pd.read_csv(psr_sheet)

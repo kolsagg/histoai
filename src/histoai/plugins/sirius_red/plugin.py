@@ -311,6 +311,7 @@ class SiriusRedAnalyzer(BaseStainAnalyzer):
         nv = int(zone_ids.max())
         zone_tissue = np.zeros(nv + 1, np.int64)
         zone_coll = np.zeros(nv + 1, np.int64)
+        hook = self.tile_hook("collagen (Sirius Red)", grid)
         for t in grid:
             y0, y1, x0, x1 = t.read
             rgb = np.moveaxis(read_tile(img, t), 0, -1)
@@ -324,6 +325,8 @@ class SiriusRedAnalyzer(BaseStainAnalyzer):
                 z = _upsample(zone_ids, f, y0, y1, x0, x1)
                 zone_tissue += np.bincount(z[tis], minlength=nv + 1)
                 zone_coll += np.bincount(z[col], minlength=nv + 1)
+            if hook:
+                hook(t, 0, not bool(tis.any()))
 
         # 4. metrics
         a = px * px / 1e6

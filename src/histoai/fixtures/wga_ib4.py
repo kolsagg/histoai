@@ -53,6 +53,8 @@ class SectionParams:
     nucleus_fraction: float = 0.4
     include_dapi: bool = True
     include_vessel: bool = True
+    fibrosis_patches: int = 0  # interstitial ECM patches (bright WGA, no myocytes) in the cross region
+    fibrosis_patch_um: float = 25.0  # patch radius
     n_debris: int = 12
     bit_depth: int = 16
     noise: bool = True
@@ -144,11 +146,26 @@ def generate_wga_ib4_section(p: SectionParams = SectionParams()) -> SyntheticSec
             vessel_excl = rr < r_w + 4 * um
             labels[vessel_excl] = 0
 
+    # --- interstitial fibrosis patches: myocytes replaced by WGA-bright ECM
+    ecm_patch = np.zeros((h, w), bool)
+    if p.fibrosis_patches:
+        rp = p.fibrosis_patch_um * um
+        x_lo = int(np.max(boundary)) + rp + 4 * um
+        far = ~ndi.binary_dilation(vessel_excl, iterations=int(rp + 8 * um)) if vessel_excl.any() else np.ones((h, w), bool)
+        for _ in range(p.fibrosis_patches):
+            for _try in range(50):
+                cy, cx = rng.uniform(rp, h - rp), rng.uniform(min(x_lo, w - rp - 1), w - rp)
+                if far[int(cy), int(cx)] and not ecm_patch[int(cy), int(cx)]:
+                    break
+            ecm_patch |= np.hypot(yy - cy, xx - cx) < rp
+        labels[ecm_patch] = 0
+
     # --- membranes and myocyte interiors (ground truth)
     r_mem = max(1, int(round(p.membrane_um * um / 2)))
     membrane = ndi.binary_dilation(find_boundaries(labels, mode="thick"), disk_fp(r_mem))
     membrane |= ndi.binary_dilation(vessel_excl, disk_fp(r_mem)) & ~vessel_excl
-    gt = np.where(membrane | vessel_excl, 0, labels).astype(np.int32)
+    membrane &= ~ecm_patch
+    gt = np.where(membrane | vessel_excl | ecm_patch, 0, labels).astype(np.int32)
     gt, _, _ = relabel_sequential(gt)
     min_px = int(20 / px**2)  # drop slivers < 20 µm²
     sizes = np.bincount(gt.ravel())
@@ -185,6 +202,8 @@ def generate_wga_ib4_section(p: SectionParams = SectionParams()) -> SyntheticSec
     texture = ndi.gaussian_filter(rng.normal(0, 1, (h, w)), 3 * um)
     wga[vessel_wall] = 14000.0 * (1 + 0.6 * texture[vessel_wall] / (texture.std() + 1e-9))
     wga[vessel_lumen] = 250.0
+    if ecm_patch.any():
+        wga[ecm_patch] = 9000.0 * (1 + 0.3 * texture[ecm_patch] / (texture.std() + 1e-9))
     debris_um = []
     for _ in range(p.n_debris):
         r = rng.uniform(1.0, 2.0) * um
@@ -307,6 +326,9 @@ def generate_wga_ib4_section(p: SectionParams = SectionParams()) -> SyntheticSec
         "n_debris": p.n_debris,
         "debris_um": debris_um,
         "has_vessel": bool(vessel_wall.any()),
+        # extracellular WGA ground truth: vessel wall + ECM patches, % of tissue (all but lumen)
+        "wga_ecm_pct": float(100.0 * (vessel_wall | ecm_patch).sum() / max(1, (~vessel_lumen).sum())),
+        "fibrosis_patch_area_mm2": float(ecm_patch.sum()) * px * px / 1e6,
     }
     names = list(CHANNELS_TARGET[: len(chans)])
     return SyntheticSection(image, names, gt, long_mask, cells, caps * px, summary, p)

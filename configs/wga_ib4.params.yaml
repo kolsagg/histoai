@@ -16,23 +16,41 @@ segmentation:
   cellpose_diameter_um: 18.0
   cellpose_flow_threshold: 0.4
   cellpose_cellprob_threshold: 0.0
-filters:
-  min_area_um2: 60.0
-  max_area_um2: 1000.0
-  min_circularity: 0.55
-  max_aspect_ratio: 2.0
-  min_solidity: 0.85
+filters:  # applied to WGA-only candidates before fusion; rejected ones are drawn dim/dashed in QC
+  min_area_um2: 100.0
+  max_area_um2: 1200.0
+  min_circularity: 0.0          # 0 = off (replaced by min_enclosing_circle_fill)
+  max_aspect_ratio: null        # null = off (min_axis_ratio 0.5 is the same rule)
+  min_axis_ratio: 0.45          # minor / major axis
+  min_solidity: 0.80
+  min_enclosing_circle_fill: 0.48
   exclude_border: true
-capillaries:
+capillaries:  # IB4 channel alone
+  capillary_diameter_um: 5.0
   smooth_sigma_um: 0.4
-  background_size_um: 12.0
+  tophat_radius_um: 6.0         # white top-hat disk radius (background suppression)
   threshold: otsu
   threshold_scale: 1.0
   split_min_distance_um: 2.0
   min_area_um2: 3.0
-  max_area_um2: 60.0
+  max_area_um2: 150.0           # room for filled open-lumen rings (13 µm)
+  hollow_rings: true            # open-lumen capillaries: bright IB4 ring, dark lumen
+  ring_local_window_um: 15.0
+  ring_local_offset: 0.25
+  ring_closing_um: 1.5
+  ring_min_diameter_um: 4.0
+  ring_max_diameter_um: 13.0
+  ring_min_axis_ratio: 0.55
+  ring_rim_um: 1.2
+  ring_rim_to_background: 1.5
+  ring_lumen_to_rim: 0.75
+  dedup_min_distance_um: 4.0    # centroids closer than this = one capillary (oblique cuts)
+  max_equivalent_diameter_um: 14.0   # larger IB4 objects = vessel endothelium, excluded
   max_aspect_ratio: 3.0
   max_component_aspect_ratio: 4.0
+fusion:
+  cm_interior_erosion_um: 1.5   # IB4 objects centred inside accepted CM eroded by this are discarded
+  nucleus_capillary_match_um: null   # null = capillary radius + 1.5 µm (endothelial nucleus)
 dapi:
   enabled: auto
   smooth_sigma_um: 0.5
@@ -42,7 +60,10 @@ dapi:
   min_area_um2: 8.0
   max_area_um2: 150.0
   max_offset_rel: 0.6
+  gate_erosion_um: 2.0
+require_dapi_nucleus: false     # gate on cardiomyocyte nuclei only (endothelial nuclei excluded)
 roi:
+  envelope_dilation_um: 15.0    # ROI = envelope around all accepted myocyte clusters
   closing_um: 3.0
   edge_dilation_um: 1.0
   fill_holes_um2: 1000.0

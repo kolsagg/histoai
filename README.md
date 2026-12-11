@@ -4,9 +4,9 @@ Reproducible histology quantification for the HFpEF Musclin-axis project (Heart,
 Adipose) from Leica LAS X `.lif` files: section-level image analysis per stain, then
 **animal-level** tables across organs, GraphPad Prism exports and inter-organ correlations.
 
-**All 5 phases done:** 1 I/O + metadata · 2 tiling engine + WGA/IB4 · 3 Sirius Red fibrosis ·
+**Phases 1–6 done:** 1 I/O + metadata · 2 tiling engine + WGA/IB4 · 3 Sirius Red fibrosis ·
 4 Napari HITL + Cellpose fine-tuning · 5 multi-organ aggregation, quad/adipose plugins, Prism +
-correlation exports.
+correlation exports · 6 local web UI (`histoai ui`).
 
 | Stain plugin (`--stain`) | Organ | Main readouts |
 |---|---|---|
@@ -25,15 +25,52 @@ cd histoai
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[lif,dev]"       # core + Leica readers (bioio, bioio-lif, readlif) + pytest/ruff
 pip install -e ".[notebook]"      # optional: matplotlib + Jupyter for notebooks/
-pip install -e ".[ml,gui]"        # optional: Cellpose + torch (MPS) and Napari review widgets
+pip install -e ".[ml,gui]"        # optional: Cellpose + torch (MPS) and Napari review widgets (PyQt6)
+pip install -e ".[ui]"            # optional: local web UI (Streamlit) -> histoai ui
 pytest                            # headless; ~5 min. Napari/Cellpose live tests skip unless installed
 histoai device                    # shows mps / cuda / cpu
 ```
 
-Extras are independent: nothing in the core imports torch, cellpose, napari or matplotlib, so
+Extras are independent: nothing in the core imports torch, cellpose, napari, streamlit or matplotlib, so
 `pip install -e ".[dev]"` alone runs the whole suite (CI setting); tests that need an extra use
 `pytest.importorskip`. Put big outputs on an external disk:
 `export HISTOAI_OUTPUT_DIR=/Volumes/LabSSD/histoai` (models: `HISTOAI_MODELS_DIR`).
+
+## Web UI: `histoai ui` (easiest start)
+
+```bash
+pip install -e ".[ui]"
+histoai ui                      # opens http://localhost:8501 (dark theme); --port, --no-browser, --theme light
+```
+
+A local web page with four tabs; it runs only on your Mac (localhost) and **never uploads
+images**: every file is picked by path (type it, or **Browse…** opens the native macOS dialog)
+and read in place from the disk / external SSD.
+
+1. **Inspect & sample sheet**: pick `.lif` files or a whole folder → every series with kind
+   (merged / unmerged tiles / tile scan / overview), size, channels, µm/px and GB; toggles hide
+   navigator/overview images and tile scans that also have a Merged series; strided thumbnails on
+   demand (cached). Tick series → they become rows of an editable sheet with suggestions from the
+   file names (`M03_heart_WGA.lif` → animal M03, heart, wga_ib4), batch fill (genotype, condition,
+   organ, stain, channel order for all or chosen rows), automatic S1, S2… section IDs, **live
+   validation** with the same `SampleSheet` rules as the CLI (plus plugin/organ checks), then
+   **Save sample sheet**.
+2. **Analyze & QC**: sheet + output folder, key parameters per stain in an expander (shape
+   filters, membrane threshold, Sirius Red detection method / normalisation / perivascular width,
+   segmentation model incl. your fine-tuned registry versions; only changes are written to the
+   params YAML), **Analyze** with a live progress bar and log, then the sections table and every
+   QC overlay per animal/section.
+3. **HITL & Napari**: export crops (reusing a run's parameters), open the Napari crop review or
+   the Sirius Red ROI painter in their own window, import corrections (animal-level split),
+   fine-tune Cellpose (stain/organ taken from the dataset) and evaluate with the comparison images.
+4. **Aggregate & Prism**: choose analysis runs (found automatically under a folder), group order,
+   reference organ → animal master table, a one-dot-per-animal plot for any readout, the
+   correlation heatmap and top pairs, Prism table preview, and **Open Prism folder in Finder**.
+
+Every button runs the same `histoai` command as the cheat sheet below (shown in the status box,
+logs in `~/.cache/histoai/ui_logs/`), so results are identical to the CLI and reproducible from a
+terminal. The UI logic lives in `src/histoai/ui/core.py` (Streamlit-free, unit-tested);
+`src/histoai/ui/app.py` is only the page.
 
 ## 2. First contact with lab `.lif` files (do this before any analysis)
 
@@ -67,6 +104,7 @@ The checklist of things to confirm on real files is at the end of this README.
 ## 3. CLI cheat sheet
 
 ```bash
+histoai ui                                                 # local web UI for all of the below
 histoai plugins                                            # registered stains
 histoai analyze sheet.csv --stain wga_ib4 --out runs/wga   # one stain
 histoai analyze sheet.csv --stain all --out runs/          # every stain in the sheet -> runs/<stain>/
@@ -129,6 +167,7 @@ src/histoai/
   aggregate/   animal.py (per-run animals.*), master.py (multi-organ master, Prism, correlations)
   hitl/        crops, dataset split, Cellpose training/eval, model registry, Napari widgets
 configs/       histoai.yaml, channels.yaml, sample_sheet.example.csv, *.params.yaml, hitl_train.yaml
+  ui/          core.py (headless UI logic) + app.py (Streamlit page) for `histoai ui`
 docs/          PLUGIN_GUIDE.md
 notebooks/     interorgan_analysis_demo.ipynb
 models/<stain>/<organ>/<version>/    fine-tuned models (registry)
@@ -162,28 +201,44 @@ about 1 GB (65 s, CPU).
 `key`, channels, organs and a pydantic `Params`, and register with `@register_plugin` or a
 `histoai.plugins` entry point. The engine never changes.
 
-**WGA + IB4** (`plugins/wga_ib4/`):
+**WGA + IB4** (`plugins/wga_ib4/`): a decoupled 3-channel pipeline. Each channel is segmented
+alone, as a grayscale image (no other channel's pixels, so no bleed-through), and the three
+label images are fused afterwards by geometry (`plugins/wga_ib4/fusion.py`).
 
-1. Cardiomyocytes: smoothed WGA → membrane mask at the half-maximum edge (half-way between
-   the interior level and the membrane crest measured on the membrane skeleton) → interiors →
-   distance-transform watershed with h-maxima seeds. Cellpose is an optional backend.
-2. Filters (µm units, all configurable): area 60–1000 µm², circularity ≥ 0.55, aspect ratio ≤ 2,
-   solidity ≥ 0.85, not touching the image edge. Every object is kept in `cells.*` with a `fail_*`
-   column per rule and its first `reject_reason`.
-3. Cross-sectional ROI: accepted cells closed over the membranes. Vessels (holes > 1000 µm²) stay
-   out, the ROI edge sits on the membrane midline, and small islands are dropped.
-4. IB4: background-subtracted puncta. Elongated blobs (longitudinal capillary streaks, vessel
-   endothelium) are dropped, touching puncta are split, then 3–60 µm² and aspect ≤ 3 are kept.
+1. WGA alone → `cm_labels`: smoothed WGA → membrane mask at the half-maximum edge (half-way
+   between the interior level and the membrane crest measured on the membrane skeleton) →
+   interiors → distance-transform watershed with h-maxima seeds. Cellpose is an optional backend.
+2. Geometric cardiomyocyte filters, before fusion (µm units, all configurable):
+   100 ≤ area ≤ 1200 µm², minor/major axis ≥ 0.45, solidity ≥ 0.80, enclosing-circle fill
+   (area / minimum enclosing circle) ≥ 0.48, not touching the image edge. Every object is kept in
+   `cells.*` with a `fail_*` column per rule and its first `reject_reason`; rejected candidates
+   are drawn dim and dashed on the QC images.
+3. Cross-sectional ROI: an envelope around all accepted myocyte clusters (closed over the
+   membranes, then dilated by 15 µm so pericellular capillaries are inside), clipped to segmented
+   tissue. Vessels (holes > 1000 µm²) stay out and small islands are dropped.
+4. IB4 alone → `cap_labels`: white top-hat (disk radius 6 µm) background suppression, Otsu, then
+   small-object detection tuned to ~5 µm capillaries. Components with a hole-filled equivalent
+   diameter > 14 µm (large vessel endothelium) or aspect > 4 (longitudinal streaks) are dropped,
+   touching puncta are split, then 3–150 µm², aspect ≤ 3 and equivalent diameter ≤ 14 µm are kept.
+   Open-lumen (hollow) capillaries: a second branch finds bright IB4 rings with a dark lumen
+   (local threshold, 1.5 µm closing, hole filling; 4–13 µm, minor/major ≥ 0.55, rim ≥ 1.5×
+   local background, lumen < 0.75× rim) and small round lumens inside solid detections are
+   filled. Solid ∪ rings, then objects closer than 4 µm are merged (one oblique capillary = one).
+5. Fusion: `cm_interior` = accepted myocytes eroded by 1.5 µm; IB4 objects centred inside it are
+   discarded (`reject_reason = inside_cardiomyocyte`).
    - **Density** = capillaries in ROI / ROI area (mm²).
    - **Capillary:CM ratio** = capillaries in ROI / myocyte profiles (≥ min area) in ROI. Both counts
      come from the same area, so partial cells at the image edge cannot bias the ratio.
-5. DAPI (auto when present): nuclei count/density. A nucleus within 0.6 equivalent radii of a
-   cell centre counts as a myocyte nucleus, and `frac_accepted_cm_with_nucleus` is reported.
-6. QC (`qc_overview.png`, `qc_crop_fullres.png`):
+6. DAPI alone → `dapi_labels` (auto when present). Each nucleus is matched to `cap_labels`
+   (within capillary radius + 1.5 µm of a kept capillary: `endothelial`) and to `cm_labels`
+   (within 0.6 equivalent radii of a cell centre: `cardiomyocyte`), else `interstitial`
+   (`nucleus_class`). `require_dapi_nucleus` only counts cardiomyocyte nuclei.
+7. QC (`qc_overview.png`, `qc_crop_fullres.png`):
    - green = accepted cross-sections
-   - orange = shape-rejected / longitudinal
-   - blue = border / size / truncated
+   - orange dashed = shape-rejected / longitudinal
+   - blue dashed = border / size / truncated / no nucleus
    - yellow = counted capillaries
+   - red = IB4 inside a cardiomyocyte interior (discarded)
    - cyan = not counted
    - white = ROI
    Legend shows the counts.
@@ -424,4 +479,9 @@ histoai inspect FILE.lif --reader readlif --out lif_check_readlif/
      two rows of the master table. `histoai aggregate` errors on conflicting genotype/condition.
    * Prism: open a `prism/*.csv` in a Column table and check the group order; set
      `--group-order` once and keep it in your analysis notes.
+11. **Phase 6 UI on the Mac:** `pip install -e ".[ui]"`, `histoai ui`. Check that **Browse…** opens
+    the macOS dialog (Terminal may ask once for permission to control "System Events"/Finder),
+    that a multi-series `.lif` lists quickly and the overview/unmerged-tile toggles hide the right
+    series, and that thumbnails of the largest tile scan render in reasonable time. If a dialog
+    never appears, paste paths into the text box; nothing else depends on it.
 

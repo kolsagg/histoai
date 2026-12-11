@@ -44,7 +44,8 @@ def test_input_checks() -> None:
 def test_params_strict_and_partial() -> None:
     p = WgaIb4Analyzer({"filters": {"max_aspect_ratio": 1.8}}).params
     assert isinstance(p, WgaIb4Params) and p.filters.max_aspect_ratio == 1.8
-    assert p.filters.min_area_um2 == 60  # untouched defaults kept
+    # untouched keys keep the WGA/IB4 defaults (not the generic CardiomyocyteFilters ones)
+    assert p.filters.min_area_um2 == 100 and p.filters.min_enclosing_circle_fill == 0.48
     with pytest.raises(Exception, match="extra"):
         WgaIb4Analyzer({"filters": {"max_aspect": 1.8}})  # typo must not pass silently
 

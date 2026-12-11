@@ -77,6 +77,7 @@ def test_cross_sections_found_and_longitudinal_rejected(analysed) -> None:
         # cross-sections, so they are not counted as leaks here.
         elongated = (~cross) & (gt.major_axis_um / gt.minor_axis_um > 2.5).to_numpy()
         leak.append(int(hit[elongated].sum()))
+    print("cross-section recall:", np.round(recall, 3))
     assert min(recall) > 0.9, recall
     assert max(leak) == 0, leak
 
@@ -102,7 +103,8 @@ def test_outputs_written(analysed) -> None:
     params = json.loads((out / "params_wga_ib4.json").read_text())
     assert params["params"]["tiling"]["tile_px"] == 512
     run = json.loads(next((out / "_runs").glob("analyze_run_*.json")).read_text())
-    assert run["parameters"]["plugin_params"]["filters"]["max_aspect_ratio"] == 2.0
+    f = run["parameters"]["plugin_params"]["filters"]
+    assert f["max_aspect_ratio"] is None and f["min_axis_ratio"] == 0.45 and f["min_enclosing_circle_fill"] == 0.48
     assert len(run["inputs"]) == 4
 
 
@@ -145,7 +147,8 @@ def test_rejection_reasons_are_explicit(analysed) -> None:
     out, sections, _, _ = analysed
     cells = pd.read_parquet(next(out.glob("*/heart_wga_ib4_S1/cells.parquet")))
     assert set(cells.loc[~cells.accepted, "reject_reason"]) <= {
-        "truncated", "border", "area_small", "low_circularity", "high_aspect", "low_solidity",
+        "truncated", "border", "area_small", "low_axis_ratio", "low_solidity", "low_circle_fill",
         "area_large"}
     assert (cells.loc[cells.accepted, "reject_reason"] == "").all()
-    assert {"fail_high_aspect", "circularity", "aspect_ratio", "solidity"} <= set(cells.columns)
+    assert {"fail_low_axis_ratio", "fail_low_circle_fill", "axis_ratio", "enclosing_circle_fill",
+            "solidity"} <= set(cells.columns)

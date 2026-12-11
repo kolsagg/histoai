@@ -150,7 +150,8 @@ class MosaicAnalyzer(BaseStainAnalyzer):
         seg = self._segmenter(info)
         seg.calibrate([read_tile(img, t) for t in grid.sample(p.tiling.calibration_tiles)])
         signal = seg.signal
-        res = run_tiled(img, seg, grid, measure=lambda lab, data, kept: measure_cells(px, 0)(lab, signal(data), kept))
+        res = run_tiled(img, seg, grid, measure=lambda lab, data, kept: measure_cells(px, 0)(lab, signal(data), kept),
+                        on_tile=self.tile_hook(f"{self.object_name} segmentation", grid))
         objs = classify_cells(res.objects, p.filters) if len(res.objects) else res.objects
         acc = objs[objs["accepted"]] if len(objs) else objs
         # tissue = closed union of all plausible cells (oversized "cells" = glass / tears excluded)

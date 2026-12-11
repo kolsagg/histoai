@@ -14,7 +14,7 @@ is O(tile²), independent of slide size.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +30,9 @@ SegmentFn = Callable[[np.ndarray], np.ndarray]
 MeasureFn = Callable[[np.ndarray, np.ndarray, np.ndarray], pd.DataFrame]
 """(labels, tile (C,Y,X), kept label ids) -> one row per kept label, column 'label' required.
 Coordinates in the returned frame are tile-local pixels; the engine shifts them."""
+
+TileCallback = Callable[["Tile", int, bool], None]
+"""(tile, number of objects this tile kept, tile was empty) -> None; called after each tile."""
 
 _IN_MEMORY_LIMIT_BYTES = 512 * 1024**2
 
@@ -92,8 +95,10 @@ def make_label_store(shape_yx: tuple[int, int], path: Path | None, chunk: int = 
     chunks = (min(chunk, shape_yx[0]), min(chunk, shape_yx[1]))
     if path is None:
         if nbytes > _IN_MEMORY_LIMIT_BYTES:
-            raise ValueError(f"Label image would need {nbytes / 1e9:.1f} GB; pass a disk path")
-        store: zarr.storage.StoreLike = zarr.storage.MemoryStore()
+            import tempfile
+            store: zarr.storage.StoreLike = tempfile.mkdtemp(prefix="histoai_labels_") + "/labels.zarr"
+        else:
+            store = zarr.storage.MemoryStore()
     else:
         store = str(path)
     return zarr.create_array(store, shape=shape_yx, chunks=chunks, dtype="uint32",
@@ -113,8 +118,17 @@ def run_tiled(
     measure: MeasureFn | None = None,
     label_path: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
+    on_tile: TileCallback | None = None,
+    skip: Container[int] | None = None,
 ) -> TiledResult:
-    """Segment ``image`` (lazy C,Y,X) tile by tile into a de-duplicated global label image."""
+    """Segment ``image`` (lazy C,Y,X) tile by tile into a de-duplicated global label image.
+
+    ``progress(done, total)`` and ``on_tile(tile, n_objects_kept, empty)`` are called once per
+    tile after it is finished (``empty`` = the segmenter found nothing, e.g. background glass);
+    they drive the live preview (:mod:`histoai.qc.live_progress`). Tiles whose index is in
+    ``skip`` (e.g. rejected by the Smart ROI gate) are not read or segmented; objects centred
+    in their cores are therefore not kept by any tile.
+    """
     if image.ndim != 3:
         raise ValueError(f"run_tiled expects (C, Y, X), got {image.shape}")
     h, w = image.shape[-2:]
@@ -123,7 +137,17 @@ def run_tiled(
     store = make_label_store((h, w), label_path)
     rows: list[pd.DataFrame] = []
     next_id = 1
+
+    def _done(tile: Tile, n_kept: int, empty: bool) -> None:
+        if progress:
+            progress(tile.index + 1, grid.n_tiles)
+        if on_tile:
+            on_tile(tile, n_kept, empty)
+
     for tile in grid:
+        if skip is not None and tile.index in skip:
+            _done(tile, 0, True)
+            continue
         data = read_tile(image, tile)
         lab = segment(data)
         if lab.shape != data.shape[-2:]:
@@ -131,8 +155,7 @@ def run_tiled(
         ry0, ry1, rx0, rx1 = tile.read
         cy0, cy1, cx0, cx1 = tile.core
         if lab.max() == 0:
-            if progress:
-                progress(tile.index + 1, grid.n_tiles)
+            _done(tile, 0, True)
             continue
         props = pd.DataFrame(regionprops_table(lab, properties=("label", "centroid", "bbox")))
         gy = props["centroid-0"] + ry0
@@ -140,6 +163,7 @@ def run_tiled(
         own = (gy >= cy0) & (gy < cy1) & (gx >= cx0) & (gx < cx1)
         props = props[own]
         if props.empty:
+            _done(tile, 0, False)
             continue
         # touching an inner (non-image-border) edge of the read window => maybe incomplete
         trunc = (((props["bbox-0"] == 0) & (ry0 > 0)) | ((props["bbox-1"] == 0) & (rx0 > 0))
@@ -171,8 +195,7 @@ def run_tiled(
             meas = measure(lab, data, kept).rename(columns={"label": "tile_label"})
             base = base.merge(meas, on="tile_label", how="left")
         rows.append(base.drop(columns="tile_label"))
-        if progress:
-            progress(tile.index + 1, grid.n_tiles)
+        _done(tile, len(kept), False)
     objects = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(
         columns=["label", "centroid_y_px", "centroid_x_px", "truncated"])
     return TiledResult(store, objects, grid)

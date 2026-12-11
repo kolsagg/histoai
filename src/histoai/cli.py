@@ -1,4 +1,4 @@
-"""Command-line interface: ``histoai inspect | convert | analyze | fixtures | stain-reference | sheet | device``."""
+"""Command-line interface: ``histoai inspect | convert | analyze | aggregate | export-results | fixtures | sheet | device``."""
 
 from __future__ import annotations
 
@@ -224,6 +224,10 @@ def analyze(
     workers: Annotated[int, typer.Option(help="dask threads for reading")] = 4,
     settings_path: SettingsOpt = None,
     verbose: Annotated[bool, typer.Option("-v")] = False,
+    live: Annotated[bool, typer.Option(help="Write <out>/live_progress.png + .json while each section runs "
+                                       "(finished tiles painted green, empty background grey)")] = True,
+    live_every: Annotated[int | None, typer.Option(help="Refresh the live preview every N tiles "
+                                                   "(default 5 on MPS/CUDA, 1 on CPU)")] = None,
 ) -> None:
     """Run a stain plugin on every matching section of a sample sheet. Writes per-section
     tables (CSV + Parquet), QC overlays, a section table and parameter/run snapshots."""
@@ -253,7 +257,8 @@ def analyze(
                     pf.write_text(yaml.safe_dump(sub))
                 typer.echo(f"== {st}")
                 analyze(sheet, st, out_dir / st, pf, backend if st == "wga_ib4" else None,
-                        model if st == "wga_ib4" else None, models_dir, animal, reader, workers, settings_path, verbose)
+                        model if st == "wga_ib4" else None, models_dir, animal, reader, workers, settings_path, verbose,
+                        live, live_every)
         typer.echo(f"next: histoai aggregate {' '.join(str(out_dir / st) for st in stains)} --out {out_dir / 'aggregate'}")
         return
     if backend:
@@ -288,10 +293,12 @@ def analyze(
         vals = "  ".join(f"{k}={summ.get(k, float('nan')):.3g}" for k in keys)
         typer.echo(f"{sample.animal_id}/{sample.section_id}: {vals}  ({summ['runtime_s']}s)")
 
+    if live:
+        typer.echo(f"live preview: {out_dir / 'live_progress.png'} (status: live_progress.json)")
     with dask.config.set(scheduler="threads", num_workers=workers):
         sections = analyze_sheet(s, stain, out_dir, params=p, reader=reader,
                                  channel_mapper=ChannelMapper.from_yaml(settings.channels_config),
-                                 animals=animal, on_section=report)
+                                 animals=animal, on_section=report, live=live, live_every=live_every)
     typer.echo(f"{len(sections)} sections -> {out_dir / 'sections.csv'}")
 
 
@@ -321,6 +328,30 @@ def aggregate(
         top = top.reindex(top.spearman_rho.abs().sort_values(ascending=False).index).head(6)
         for _, x in top.iterrows():
             typer.echo(f"  {x.label_ref} ~ {x.label_other}: rho {x.spearman_rho:+.2f} (q {x.spearman_q_bh:.3f}, n {x.n_animals})")
+
+
+@app.command("export-results")
+def export_results_cmd(
+    analysis: Annotated[Path, typer.Argument(exists=True, file_okay=False,
+                                             help="Analysis folder (runs with sections.csv at or below it)")],
+    out: Annotated[Path, typer.Option(help="Results folder, e.g. <project>/04_results")],
+    group_order: Annotated[str | None, typer.Option(help="Prism column order, e.g. Chow_WT,HFpEF_WT")] = None,
+    reference_organ: Annotated[str, typer.Option(help="Correlate this organ's readouts against all others")] = "heart",
+    min_animals: Annotated[int, typer.Option(help="Minimum animals for a correlation")] = 5,
+    correlate_by: Annotated[str, typer.Option(help="Also correlate within strata of this column ('' = off)")] = "condition",
+) -> None:
+    """Clean deliverables: summary_by_animal.csv, qc_images/, prism_tables/ (internal tables,
+    manifest.csv and export.json go to <out>/.internal/)."""
+    from histoai.aggregate.export import export_results, find_analysis_runs
+
+    runs = find_analysis_runs(analysis)
+    if not runs:
+        typer.echo(f"No analysis runs (sections.csv) found in {analysis}", err=True)
+        raise typer.Exit(2)
+    r = export_results(runs, out, group_order=group_order.split(",") if group_order else None,
+                       reference_organ=reference_organ, min_animals=min_animals, correlate_by=correlate_by or None)
+    typer.echo(f"{r['n_animals']} animals, {r['n_sections']} sections from {len(runs)} run(s) -> {out}")
+    typer.echo(f"  {r['summary']} · {r['n_prism_tables']} Prism tables · {r['n_qc_images']} QC images")
 
 
 @app.command()
@@ -447,6 +478,39 @@ def device(prefer: str = "auto") -> None:
     d = select_device(prefer)
     typer.echo(f"{d.name} ({d.reason}; torch {d.torch_version}); "
                f"python {sys.version.split()[0]}; cpus {os.cpu_count()}")
+
+
+# --------------------------------------------------------------------------- ui
+UI_THEME = {"theme.base": "dark", "theme.primaryColor": "#4FC3F7", "theme.backgroundColor": "#0E1117",
+            "theme.secondaryBackgroundColor": "#1A1F2B", "theme.textColor": "#E6E6E6"}
+
+
+def ui_command(port: int = 8501, open_browser: bool = True, theme: str = "dark") -> list[str]:
+    """The ``streamlit run`` command behind ``histoai ui`` (localhost only, no telemetry)."""
+    app_path = Path(__file__).parent / "ui" / "app.py"
+    flags = {"server.port": port, "server.address": "localhost", "server.headless": str(not open_browser).lower(),
+             "browser.gatherUsageStats": "false", "server.fileWatcherType": "none", "client.toolbarMode": "minimal",
+             **(UI_THEME if theme == "dark" else {"theme.base": "light"})}
+    return [sys.executable, "-m", "streamlit", "run", str(app_path), *[f"--{k}={v}" for k, v in flags.items()]]
+
+
+@app.command()
+def ui(
+    port: Annotated[int, typer.Option(help="Local port")] = 8501,
+    browser: Annotated[bool, typer.Option(help="Open the browser automatically")] = True,
+    theme: Annotated[str, typer.Option(help="dark | light")] = "dark",
+) -> None:
+    """Local web UI: inspect .lif files and build the sample sheet, run analyses and view QC,
+    launch HITL/Napari tools, aggregate and export for Prism (needs the [ui] extra).
+    Runs on localhost only; images are read from disk in place and never uploaded."""
+    import importlib.util
+    import subprocess
+
+    if importlib.util.find_spec("streamlit") is None:
+        typer.echo("The web UI needs Streamlit: pip install -e '.[ui]'", err=True)
+        raise typer.Exit(2)
+    typer.echo(f"HistoAI UI on http://localhost:{port}  (Ctrl+C to stop)")
+    raise typer.Exit(subprocess.call(ui_command(port, browser, theme)))
 
 
 if __name__ == "__main__":
