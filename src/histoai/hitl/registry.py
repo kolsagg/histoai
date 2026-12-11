@@ -3,13 +3,16 @@
 Each version directory holds the weights file and ``model.json`` (training config, dataset
 fingerprint, metrics, base model, device, package versions). Versions are ``v001``, ``v002``
 ... and are never overwritten, so a run snapshot that names ``wga_ib4/heart/v003`` stays
-reproducible. Refer to a model as ``<stain>/<organ>/<version>`` or ``<stain>/<organ>/latest``.
+reproducible. Refer to a model as ``<stain>/<organ>/<version>`` or ``<stain>/<organ>/latest``
+(highest version), ``.../best`` (last one that passed the eval gate, ``best.json``) or
+``.../default`` (``best``; ``latest`` while no model has passed the gate yet).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -25,6 +28,8 @@ from histoai.metadata.schema import normalise_token
 ENV_MODELS_DIR = "HISTOAI_MODELS_DIR"
 REGISTRY_PREFIX = "registry:"
 _VERSION = re.compile(r"^v(\d{3,})$")
+BEST_FILE = "best.json"
+log = logging.getLogger("histoai.hitl.registry")
 
 
 def default_models_dir() -> Path:
@@ -118,6 +123,25 @@ class ModelRegistry:
         (mv.path / "model.json").write_text(json.dumps(info, indent=2, default=str))
         return ModelVersion(mv.stain, mv.organ, mv.version, mv.path, info)
 
+    def best(self, stain: str, organ: str) -> ModelVersion | None:
+        """Eval kapısından geçen son sürüm; hiç geçen yoksa ``None``."""
+        f = self._dir(stain, organ) / BEST_FILE
+        try:
+            want = json.loads(f.read_text())["version"]
+        except (OSError, ValueError, KeyError):
+            return None
+        return next((mv for mv in self.versions(stain, organ) if mv.version == want), None)
+
+    def advance_best(self, ref: str, decision: str) -> bool:
+        """``best`` işaretçisini ``ref`` sürümüne taşır; yalnız kapı kararı ``geçti`` ise. ``latest`` hep
+        en yüksek sürümdür, kapıda kalan yeni model onu ilerletir ama ``best``i değil."""
+        if decision != "geçti":
+            return False
+        mv = self.resolve(ref)
+        (self._dir(mv.stain, mv.organ) / BEST_FILE).write_text(
+            json.dumps({"version": mv.version, "advanced_utc": datetime.now(UTC).isoformat()}))
+        return True
+
     def resolve(self, ref: str) -> ModelVersion:
         """``stain/organ/vNNN`` or ``stain/organ/latest`` (optionally prefixed ``registry:``)."""
         ref = ref.removeprefix(REGISTRY_PREFIX)
@@ -130,6 +154,13 @@ class ModelRegistry:
             raise KeyError(f"No registered models for {stain}/{organ} in {self.root}")
         if version == "latest":
             return versions[-1]
+        if version in {"best", "default"}:
+            if (b := self.best(stain, organ)) is not None:
+                return b
+            if version == "best":
+                raise KeyError(f"{ref}: no model has passed the eval gate yet")
+            log.info("%s/%s: no model has passed the eval gate yet, default falls back to latest", stain, organ)
+            return versions[-1]
         for mv in versions:
             if mv.version == version:
                 return mv
@@ -137,4 +168,4 @@ class ModelRegistry:
 
 
 def is_registry_ref(value: str) -> bool:
-    return value.startswith(REGISTRY_PREFIX) or bool(re.match(r"^[a-z0-9_]+/[a-z0-9_]+/(v\d{3,}|latest)$", value))
+    return value.startswith(REGISTRY_PREFIX) or bool(re.match(r"^[a-z0-9_]+/[a-z0-9_]+/(v\d{3,}|latest|best|default)$", value))

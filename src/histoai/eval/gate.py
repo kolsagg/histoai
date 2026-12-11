@@ -45,6 +45,7 @@ N_BOOT = 10_000
 ALPHA = 0.05
 SEED = 0
 SETS_NAME = "gate_sets.json"
+RESULT_NAME = "gate_result.json"  # son kapı kararı; yalnız yerel UI raporu okur
 
 
 def replicate_threshold(manual: pd.DataFrame) -> dict[str, float]:
@@ -169,7 +170,7 @@ def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None
             sets_path.write_text(json.dumps({"sets": [*sets, {"created": datetime.now(UTC).isoformat(),
                                                               "sections": sections}]}, ensure_ascii=False)
                                  + "\n", encoding="utf-8")
-    return {"decision": decision, "reasons": reasons, "measurements": rows,
+    result = {"decision": decision, "reasons": reasons, "measurements": rows,
             "n_test_animals": int(both["animal_id"].nunique()),
             "n_unassigned_animals": len(set(man["animal_id"]) - test - set(split["tune"])),
             "n_sections_missing": missing,
@@ -177,6 +178,8 @@ def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None
             "more_animals": more_animals,
             "more_sections": None if more_animals is None else math.ceil(more_animals * sec_per_animal),
             "ci_level": 1 - alpha, "n_bootstrap": N_BOOT, "min_animals": MIN_ANIMALS}
+    (manual_dir / RESULT_NAME).write_text(json.dumps(result, ensure_ascii=False) + "\n", encoding="utf-8")
+    return result
 
 
 def gate_exit_code(summary: dict[str, Any]) -> ExitCode:

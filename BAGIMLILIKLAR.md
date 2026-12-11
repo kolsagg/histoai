@@ -34,3 +34,6 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 - `histoai analyze` proje varsayılanını numune listesinin klasöründen okur (cli.py `project_defaults(sheet.parent, ...)`) -> proje düzeni (ui/core.py `ProjectPaths.sample_sheet` = `<kök>/sample_sheet.csv`) ve aday koşu (candidate.py numune listesini o yoldan verir); liste alt klasöre taşınırsa kapıdan geçen ayarlar sessizce uygulanmaz
   kontrol: PYTHONPATH="$PWD/src" "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_proposals_run.py -k real_analysis
   bozuksa: analyze'ın proje kökünü bulduğu yolu yeni düzene çek; testi değiştirme
+- `histoai explain` (src/histoai/agent/explain.py) -> koşu kaydı `_runs/analyze_run_*.json` `parameters.plugin_params` (core/engine.py) ve model kaydı `best.json` (hitl/registry.py `BEST_FILE`); kayıt biçimi değişirse ayar ve model ajana sessizce eksik gider
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_explain.py tests/test_model_best.py
+  bozuksa: explain.py `_flatten` girdisini motorun yazdığı yeni kayıt şekline çek; testi değiştirme

@@ -78,6 +78,12 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
     "candidate_run_failed": (ExitCode.UNEXPECTED, "The candidate or current analysis run failed.",
                              "Ask the researcher to check the run logs under .histoai/candidates/ and the sample "
                              "sheet (sample_sheet.csv in the project folder)."),
+    "points_not_found": (ExitCode.NOT_FOUND, "No capillary point table in this project.",
+                         "Ask the researcher to mark capillary points into 05_manual/capillary_points.csv "
+                         "(columns hayvan, kesit, x_um, y_um)."),
+    "points_bad_format": (ExitCode.BAD_ARGS, "The capillary point table could not be read "
+                          "(missing columns or non-numeric coordinates).",
+                          "Ask the researcher to use the columns hayvan, kesit, x_um, y_um with numeric micrometre values."),
 }
 PARAMS: dict[str, re.Pattern[str]] = {
     "kind": re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}"),  # istisna sınıfı adı
