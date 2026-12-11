@@ -80,7 +80,8 @@ def test_test_animals_are_never_suggested_once_split_exists(tmp_path: Path) -> N
 def test_agent_output_has_only_codes_and_counts(tmp_path: Path) -> None:
     run = _project(tmp_path)
     sheet = pd.read_csv(run / "sections.csv")[["animal_id", "section_id"]].assign(
-        genotype="Musclin-KO", condition="HFpEF", organ="heart", stain="wga_ib4", file=lambda d: "img_" + d["animal_id"] + d["section_id"] + ".lif")
+        genotype="Musclin-KO", condition="HFpEF", organ="heart", stain="wga_ib4",
+        file=lambda d: "img_" + d["animal_id"] + d["section_id"] + ".lif")
     sheet_path = tmp_path / "sample_sheet.csv"
     sheet.to_csv(sheet_path, index=False)
     res = _suggest(tmp_path)
