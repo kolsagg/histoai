@@ -117,6 +117,11 @@ VIEWS: dict[str, dict[str, Any]] = {
 }
 
 
+# aday koşu + kapı: öneri durumu, kapı kararı ve ölçüm başına toplamlar (eval gate ile aynı şekil)
+VIEWS["proposal-run"] = {"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS,
+                         **{k: VIEWS["eval gate"][k] for k in ("decision", "reasons", "measurements", "n_test_animals")}}
+
+
 def section_code(index: int) -> str:
     """Kesitin koşudaki 1 tabanlı sırasından anonim kod (``kesit-07``). Gerçek adla eşleşme
     yalnız yerelde (UI) gösterilir; ajana yalnız bu kod gider."""
