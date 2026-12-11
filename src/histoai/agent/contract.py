@@ -76,8 +76,8 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
                          "changed outside histoai or its signature key is missing.",
                          "Ask the researcher to restore the file or remove it to return to the plugin defaults."),
     "candidate_run_failed": (ExitCode.UNEXPECTED, "The candidate or current analysis run failed.",
-                             "Ask the researcher to check the run logs under .histoai/candidates/ and the sample "
-                             "sheet (sample_sheet.csv in the project folder)."),
+                             "Ask the researcher to check the run logs under .histoai/candidates/ in the UI; "
+                             "do not open the run logs or the sample sheet yourself."),
     "points_not_found": (ExitCode.NOT_FOUND, "No capillary point table in this project.",
                          "Ask the researcher to mark capillary points into 05_manual/capillary_points.csv "
                          "(columns hayvan, kesit, x_um, y_um)."),
