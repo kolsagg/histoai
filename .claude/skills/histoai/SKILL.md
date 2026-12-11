@@ -11,7 +11,9 @@ histoai fare kalp/kas/yağ histoloji görüntülerini sayısal ölçer. Sen öl�
 
 Görüntü ve analiz sonuç verisi sana gelmez. Şunları açma, okuma, hashleme, listeleme: görüntü ve veri dosyaları (`.png .jpg .tif .lif .czi .zarr .npy .npz .h5`), `01_analysis/`, `04_results/`, `05_manual/`, `.histoai/` ve `test_*-FLR/`, `runs/`. İzin dosyası (deny kuralları) bunları kapatır; kapalı bir yola kabuktan dolanarak da girme. Veriyi yalnız `--json` çıktısından, sana açılan alanlarla gör. Kesit adı yerine `kesit-NN` kodu kullan.
 
-## Her komut `--json` ile çalışır
+## `--json` destekleyen komutlar
+
+Yalnız şu komutlar `--json` alır: `status`, `explain`, `propose`, `proposals`, `proposal-run`, `roi-accuracy`, `analyze` ve `eval` altındakilerin hepsi (`template`, `compare`, `split`, `suggest`, `points`, `gate`). `--json` almayan komutları (`aggregate`, `export-results`, `inspect`, `hitl`, `convert`, `ui` ...) çalıştırma: çıktıları kesit adı ve ölçüm değeri taşır. `analyze` yalnız araştırmacı isterse çalışır; `--json` ile zarfta yalnız `run_id` ve başarılı/hatalı kesit sayısı gelir.
 
 stdout'ta tek satır zarf: `{ok, command, run_id, summary, error}`. `error` varsa `{code, message, suggestion}`; `suggestion`'ı uygula, metni tahmin etme.
 
@@ -52,4 +54,4 @@ Bu skill'in kendisi için de aynı yol geçerli: değişiklik önerilir, kapıda
 
 ## learnings.md
 
-`.claude/skills/histoai/learnings.md` yalnız ekleme yapılır (satır silme ya da düzenleme yok). Her girdi tek satır: `- AAAA-AA-GG | analyze_run_<UTC> | gözlem`. Gözlem veri içermez: dosya yolu, hayvan ya da kesit adı, ölçüm değeri yok; yalnız davranış ("eşik 1.2 üstünde tohum kaynaşması arttı"). Koşu kimliği `histoai status` çıktısından gelir.
+`.claude/skills/histoai/learnings.md` yalnız ekleme yapılır (satır silme ya da düzenleme yok). Her girdi tek satır: `- AAAA-AA-GG | analyze_run_<UTC> | gözlem`. Gözlem veri içermez: dosya yolu, hayvan ya da kesit adı, ölçüm değeri yok; yalnız davranış ("eşik yükselince tohum kaynaşması arttı"). Koşu kimliği `histoai status` çıktısından gelir.

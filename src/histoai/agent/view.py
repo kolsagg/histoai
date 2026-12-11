@@ -28,7 +28,31 @@ SETTING_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")  # yalnız anah
 MODEL_NAME = re.compile(r"[a-z0-9_]+(/[a-z0-9_]+/(v\d{3,}|latest|best|default))?")  # yerleşik ad ya da kayıt sürümü
 PROPOSAL_STATUS = frozenset({"bekliyor", "onaylandı", "reddedildi", "kapıdan geçti", "kapıda kaldı"})
 
+# serbest kapı: test hayvanlarında açık kahin olmasın diye yalnız karar, nedenler ve sayılar (hata, güven
+# aralığı, ölçüm başına değişim yok); ayrıntı UI'da 05_manual/gate_result.json'dan
+_EVAL_GATE: dict[str, Any] = {
+    "decision": frozenset({"geçti", "kaldı", "veri yetmiyor"}),
+    "reasons": [frozenset({"improved", "worse_measurement", "worse_old_set", "missing_sections",
+                           "too_few_animals", "ci_covers_zero"})],
+    "measurements": [{
+        "measurement": frozenset(MEASUREMENTS),
+        "n_animals": int,
+        "n_sections": int,
+    }],
+    "n_test_animals": int,
+    "n_unassigned_animals": int,
+    "n_sections_missing": int,
+    "old_sets": {"n_sets": int, "n_checked": int, "n_worse": int},
+    "more_animals": int,
+    "more_sections": int,
+    "ci_level": float,
+    "n_bootstrap": int,
+    "min_animals": int,
+}
+
 VIEWS: dict[str, dict[str, Any]] = {
+    # yalnız sayılar: kesit adı, değeri ya da yolu yok
+    "analyze": {"n_sections_ok": int, "n_sections_failed": int},
     "status": {"runs": [{
         "run_id": RUN_ID,
         "state": frozenset({"running", "done", "failed", "unknown"}),
@@ -72,27 +96,7 @@ VIEWS: dict[str, dict[str, Any]] = {
     "eval split": {"state": frozenset({"created", "unchanged", "extended"}), "n_tune": int, "n_test": int,
                    "n_added": int, "test_fraction": float, "seed": int},
     # karar, ölçüm başına toplam puan ve yön, sayılar; hayvan ya da kesit bazında değer yok
-    # serbest kapı: test hayvanlarında açık kahin olmasın diye yalnız karar, nedenler ve sayılar (hata, güven
-    # aralığı, ölçüm başına değişim yok); ayrıntı UI'da 05_manual/gate_result.json'dan
-    "eval gate": {
-        "decision": frozenset({"geçti", "kaldı", "veri yetmiyor"}),
-        "reasons": [frozenset({"improved", "worse_measurement", "worse_old_set", "missing_sections",
-                               "too_few_animals", "ci_covers_zero"})],
-        "measurements": [{
-            "measurement": frozenset(MEASUREMENTS),
-            "n_animals": int,
-            "n_sections": int,
-        }],
-        "n_test_animals": int,
-        "n_unassigned_animals": int,
-        "n_sections_missing": int,
-        "old_sets": {"n_sets": int, "n_checked": int, "n_worse": int},
-        "more_animals": int,
-        "more_sections": int,
-        "ci_level": float,
-        "n_bootstrap": int,
-        "min_animals": int,
-    },
+    "eval gate": _EVAL_GATE,
     # yalnız sayısal/mantıksal ayarlar ve model adı-sürümü; metin ayarları (yol, ad olabilir) yalnız sayılır
     "explain": {
         "run_id": RUN_ID,
@@ -115,25 +119,26 @@ VIEWS: dict[str, dict[str, Any]] = {
     "eval suggest": {"sections": [{"code": SECTION_CODE, "reason": frozenset({"looks_wrong", "random"})}],
                      "n_suggested": int, "n_looks_wrong": int, "n_random": int, "n_candidates": int,
                      "n_already_measured": int, "scope": frozenset({"tune", "all"}), "seed": int},
+    # aday koşu + kapı (araştırmacının onayladığı tek değerlendirme): öneri durumu, kapı kararı ve ölçüm başına toplamlar
+    "proposal-run": {
+        "proposal_id": PROPOSAL_ID,
+        "status": PROPOSAL_STATUS,
+        **{k: _EVAL_GATE[k] for k in ("decision", "reasons", "n_test_animals")},
+        "measurements": [{
+            "measurement": frozenset(MEASUREMENTS),
+            "n_animals": int,
+            "n_sections": int,
+            "current_error": float,
+            "candidate_error": float,
+            "ci_low": float,
+            "ci_high": float,
+            "change": frozenset({"better", "worse", "no_change", "too_few_animals"}),
+            "direction": frozenset({"over", "under", "none"}),
+            "threshold": float,
+            "more_test_animals": int,
+        }],
+    },
 }
-
-
-# aday koşu + kapı (araştırmacının onayladığı tek değerlendirme): öneri durumu, kapı kararı ve ölçüm başına toplamlar
-VIEWS["proposal-run"] = {"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS,
-                         **{k: VIEWS["eval gate"][k] for k in ("decision", "reasons", "n_test_animals")},
-                         "measurements": [{
-                             "measurement": frozenset(MEASUREMENTS),
-                             "n_animals": int,
-                             "n_sections": int,
-                             "current_error": float,
-                             "candidate_error": float,
-                             "ci_low": float,
-                             "ci_high": float,
-                             "change": frozenset({"better", "worse", "no_change", "too_few_animals"}),
-                             "direction": frozenset({"over", "under", "none"}),
-                             "threshold": float,
-                             "more_test_animals": int,
-                         }]}
 
 
 def section_code(index: int) -> str:
