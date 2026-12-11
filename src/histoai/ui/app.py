@@ -408,10 +408,10 @@ with tab2:
             animals = a2.multiselect("Only these animals (optional)", sorted({s.animal_id for s in sheet_ok.samples}),
                                      key="t2_animals")
             run_stains = stains if stain == "all" else [stain]
-            st.markdown("**Parameters** (defaults = validated plugin defaults; only changes are saved)")
+            st.markdown("**Parameters** (defaults = validated plugin defaults + project defaults; only changes are saved)")
             for st_key in run_stains:
                 st.markdown(f"*{st_key}*")
-                defaults = core.param_defaults(st_key)
+                defaults = core.param_defaults(st_key, sheet_p.parent)
                 values = {}
                 cols = st.columns(4)
                 for i, ctl in enumerate(core.PARAM_CONTROLS.get(st_key, [])):
@@ -429,7 +429,8 @@ with tab2:
                                          ["classical", *core.registered_models(st_key), "cyto3"], key=f"p_{st_key}_model",
                                          help="Fine-tuned models from tab 3 (03_models) or built-in cyto3")
                 try:
-                    overrides[st_key] = core.merge(core.param_overrides(st_key, values), core.model_params(st_key, model))
+                    overrides[st_key] = core.merge(core.param_overrides(st_key, values, sheet_p.parent),
+                                                   core.model_params(st_key, model))
                 except Exception as e:  # noqa: BLE001
                     st.error(f"{st_key}: {e}")
             if any(overrides.values()):
@@ -634,7 +635,7 @@ with tab4:
                     st.dataframe(top[["feature_ref", "feature_other", "n_animals", "spearman_rho", "spearman_q_bh"]]
                                  .head(15), hide_index=True, **WIDE)
 
-# ================================================================== proposals (#9): only here can one be approved
+# ================================================================== öneriler (#9): bir öneri yalnız burada onaylanabilir
 with st.expander("Agent proposals (setting changes awaiting your approval)", expanded=False):
     from histoai import proposals as prop_store
 
@@ -674,7 +675,7 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
                                args=(str(P.root), it["id"], ok, prop_store.shown_hash(it)), **WIDE)
             elif isinstance(it.get("decision"), dict):
                 st.text(f"Decided {it['decision'].get('at')} | run {it['decision'].get('run_id') or '-'}")
-                if it["status"] == "onaylandı":
+                if it["status"] == prop_store.APPROVED:
                     st.caption(f"Approved. The agent can now run it as a candidate: `histoai proposal-run {it['id']}`.")
             if g := gate_log.get(it.get("id")):
                 st.text(f"Gate: {g.get('decision')} ({', '.join(g.get('reasons') or [])}) | "
@@ -683,7 +684,7 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
                     st.dataframe(g["measurements"], hide_index=True, **WIDE)
             st.divider()
 
-# ================================================================== ROI classifier accuracy (#19)
+# ================================================================== ROI sınıflandırıcı doğruluğu (#19)
 with st.expander("ROI classifier accuracy (animal-wise cross-validation)", expanded=False):
     from histoai.roi_classifier import accuracy_from_memory
 
@@ -703,15 +704,15 @@ with st.expander("ROI classifier accuracy (animal-wise cross-validation)", expan
         if acc["n_unmapped"]:
             st.caption(f"{acc['n_unmapped']} labels could not be tied to an animal and were left out.")
 
-# ================================================================== sections worth measuring by hand (#8)
+# ================================================================== elle ölçmeye değer kesitler (#8)
 with st.expander("Sections worth measuring by hand (suggested)", expanded=False):
     if not P:
         st.info("Select a project folder first.")
     else:
-        sug_path = P.root / "05_manual" / "suggested_sections.csv"
-        if st.button("Suggest sections", key="sug_run", **WIDE):
-            from histoai.eval.suggest import suggest_project
+        from histoai.eval.suggest import SUGGEST_OUT, suggest_project
 
+        sug_path = P.root / core.PROJECT_SUBDIRS["manual"] / SUGGEST_OUT
+        if st.button("Suggest sections", key="sug_run", **WIDE):
             try:
                 suggest_project(P.root)
             except Exception as e:  # noqa: BLE001 - analiz ya da tablo eksikse nedeni göster
@@ -723,6 +724,7 @@ with st.expander("Sections worth measuring by hand (suggested)", expanded=False)
 
 # ================================================================== eval raporu (#7): anonim kod -> ad eşleşmesi yalnız burada
 with st.expander("Eval raporu (program elle ölçüme ne kadar yakın)", expanded=False):
+    from histoai.eval.gate import FAILED, INSUFFICIENT, PASSED
     from histoai.eval.report import build_report
 
     if not P:
@@ -733,7 +735,7 @@ with st.expander("Eval raporu (program elle ölçüme ne kadar yakın)", expande
             st.info("Henüz eval sonucu yok. Çalıştırın: " + rep["missing"][0])
         else:
             # veriden gelen metin Markdown değil düz metin olarak gösterilir
-            colors = {"geçti": "green", "kaldı": "red", "veri yetmiyor": "orange"}
+            colors = {PASSED: "green", FAILED: "red", INSUFFICIENT: "orange"}
             if rep["gate_missing"]:
                 st.caption("Kapı sonucu yok: yalnız elle ölçümle uyum gösteriliyor. "
                            "Yeni ayarı denemek için `histoai eval gate` çalıştırın.")
