@@ -208,6 +208,24 @@ class SmartRoiParams(_Strict):
         return {k: v for k, v in data.items() if k not in legacy}
 
 
+class TissueMaskParams(_Strict):
+    """Tissue mask (:mod:`histoai.plugins.wga_ib4.tissue`): tissue = smoothed WGA above
+    ``glass_frac`` x the myocyte-interior level measured 1-4 µm from membranes. Cardiomyocyte
+    segmentation produces no objects outside it (blank glass, gaps, tears), and thresholds are
+    calibrated only on tiles that are mostly tissue and not rejected by the Smart ROI gate."""
+
+    enabled: bool = True
+    threshold: Literal["auto"] | float = Field("auto", description="'auto' or an absolute WGA intensity")
+    glass_frac: float = Field(0.5, gt=0, lt=1, description="Tissue = WGA above this x the cell-interior level")
+    fill_holes_um2: float = Field(50.0, ge=0, description="Darker holes up to this inside tissue "
+                                  "(nuclei in the WGA channel) count as tissue")
+    min_cell_tissue_frac: float = Field(0.5, ge=0, le=1, description="Cellpose objects with less of "
+                                        "their area in tissue are removed")
+    calibration_min_tissue_frac: float = Field(0.9, ge=0, le=1, description="Calibration tiles need at "
+                                               "least this tissue fraction (gate-rejected area counts as none)")
+    max_render_px: int = Field(4096, ge=256, description="Tissue mask is computed at most at this size")
+
+
 class TilingParams(_Strict):
     tile_px: int = Field(2048, ge=128)
     overlap_um: float = Field(40.0, ge=0, description="≥ largest cell diameter of interest")
@@ -240,6 +258,7 @@ class WgaIb4Params(_Strict):
         "longitudinal fibres, papillary muscle, lumen voids and tissue folds")
     smart_roi: SmartRoiParams = Field(default_factory=SmartRoiParams)
     roi: RoiParams = Field(default_factory=lambda: RoiParams(envelope_dilation_um=15.0))
+    tissue_mask: TissueMaskParams = Field(default_factory=TissueMaskParams)
     tiling: TilingParams = Field(default_factory=TilingParams)
     qc: QcParams = Field(default_factory=QcParams)
 
