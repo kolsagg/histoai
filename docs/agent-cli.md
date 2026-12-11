@@ -136,6 +136,16 @@ Karar (`decision`) ve gerekçe (`reasons`):
 
 Hatalar: ayrım yoksa `split_not_found` (3), aday ya da mevcut klasörde koşu yoksa `not_found` (3), elle ölçüm hataları `eval compare` ile aynı, hiçbir test kesiti eşleşmiyorsa `eval_no_match` (3).
 
+## `histoai explain RUN [PATH] --json`
+
+Bir koşunun hangi ayarlarla ve hangi modelle yapıldığını söyler; veri yok. `RUN` `histoai status`un verdiği koşu kimliğidir (`analyze_run_<UTC>`); `PATH` proje ya da `analyze --out` klasörü. Kimlik biçime uymuyorsa ya da kayıt yoksa `not_found` (3).
+
+`summary`: `run_id`, `stain`, `n_sections`, `backend`, `model` (`kind`: `builtin` / `registry` / `file`; `name`: yerleşik ad ya da `boya/organ/vNNN`, `file` iken ad yok), `settings[]` (`key`, sayısal `value`), `flags[]` (`key`, `true`/`false`), `n_other_settings` (metin ve liste ayarlar: yol ya da ad olabilir, yalnız sayılır).
+
+## Model kaydında `best`
+
+`models/<boya>/<organ>/best.json` eval kapısından geçen son sürümü tutar. `latest` hep en yüksek sürümdür; kapıda kalan yeni model `latest`i ilerletir, `best`i değil. `ModelRegistry.advance_best(ref, decision)` yalnız `decision == "geçti"` iken ilerletir (kapı kararını bu işleve bağlayan CLI/UI kancası henüz yok). `<boya>/<organ>/best` kayıtlı `best`e, `<boya>/<organ>/default` `best`e çözülür; hiç geçen model yoksa `latest`e düşer ve günlüğe bir satır yazar (ajan stdout'una değil).
+
 ### `histoai eval points [PROJE] [--tolerance-um 3.0] --json`
 
 Kapiller nokta işaretleme eval'i (görüntü okumaz). Araştırmacı damarları `05_manual/capillary_points.csv`ye yazar: sütunlar `hayvan, kesit, x_um, y_um`, her satır bir damar, koordinat µm ve kesit koordinatında (programın `capillaries.csv` içindeki `centroid_x_um/centroid_y_um` ile aynı eksen). Program noktaları koşuların `<hayvan>/<kesit klasörü>/capillaries.csv` dosyasındaki `counted` satırlarıdır; aynı kesit birden çok koşuda varsa en son yazılan koşu. Kod: `src/histoai/eval/points.py`.
