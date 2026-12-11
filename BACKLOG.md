@@ -6,3 +6,8 @@ Format:
 - Done:
 - Remaining:
 - Where: <files/branch>
+
+## 2026-12-11 Rapor güncellemesi
+- Done: reports/2026-12-11-histoai-inceleme.md ilk inceleme bulgularıyla commit edildi.
+- Remaining: rapora araç araştırması (JavaCyte, HeartJ, Q-VAT, HistoQC, Cellpose 2.0), ajan CLI araştırması, eval yöntemi (Bland-Altman, CCC, bootstrap kapı), F16, O1 kararı, B1 gizlilik kararı (gerekçe: sonuçlar yayımlanmamış makaleye girecek) ve Windows test başlangıç durumu (3 yol ayracı hatası, tam koşu ~11 dk) eklenecek. Kaynak: spec #1 ve ilk oturum dökümü.
+- Where: reports/2026-12-11-histoai-inceleme.md
