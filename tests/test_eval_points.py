@@ -42,15 +42,19 @@ def _run(root: Path, *extra: str):
     return runner.invoke(app, ["eval", "points", str(root), *extra, "--json"])
 
 
+ANIMALS = [f"M{i:02d}" for i in range(1, 7)]  # MIN_ANIMALS kadar hayvan, birer kesit
+
+
 def test_known_miss_and_extra_give_exact_f1_and_count_error(tmp_path: Path) -> None:
     man = _grid(10)
-    # program: ilk 8 işaretli damarı 1 µm kaymayla buldu (2 eksik), 3 fazladan damar saydı
+    # program: her kesitte ilk 8 işaretli damarı 1 µm kaymayla buldu (2 eksik), 3 fazladan damar saydı
     prog = np.vstack([man[:8] + [1.0, 0.5], [[500.0, 0.0], [520.0, 0.0], [540.0, 0.0]]])
-    _project(tmp_path, {("A1", "S1"): man}, {("A1", "S1"): prog})
+    _project(tmp_path, {(a, "S1"): man for a in ANIMALS}, {(a, "S1"): prog for a in ANIMALS})
     res = _run(tmp_path)
     assert res.exit_code == 0, res.stdout
     s = json.loads(res.stdout)["summary"]
-    assert (s["tp"], s["fp"], s["fn"]) == (8, 3, 2)
+    assert s["status"] == "ok" and s["scope"] == "all"
+    assert (s["tp"], s["fp"], s["fn"]) == (48, 18, 12)
     assert s["f1"] == 2 * 8 / (2 * 8 + 3 + 2)
     assert s["count_error_percent"] == 10.0  # program 11, elle 10
     assert s["direction"] == "over"
@@ -67,8 +71,8 @@ def test_matching_is_one_to_one_and_respects_tolerance() -> None:
 
 
 def test_aggregate_pools_sections_and_privacy(tmp_path: Path) -> None:
-    man = {("M01", "S1"): _grid(6), ("M02", "S1"): _grid(4)}
-    prog = {("M01", "S1"): _grid(6), ("M02", "S1"): _grid(2)}  # 2. kesitte 2 eksik
+    man = {(a, "S1"): _grid(6 if i < 3 else 4) for i, a in enumerate(ANIMALS)}
+    prog = {(a, "S1"): _grid(6 if i < 3 else 2) for i, a in enumerate(ANIMALS)}  # son 3 kesitte 2'şer eksik
     run = _project(tmp_path, man, prog)
     sheet = pd.DataFrame([{"animal_id": a, "section_id": s, "genotype": "KO", "condition": "HFpEF",
                            "organ": "heart", "stain": "wga_ib4", "file": f"img_{a}.lif"} for a, s in man])
@@ -77,12 +81,12 @@ def test_aggregate_pools_sections_and_privacy(tmp_path: Path) -> None:
     res = _run(tmp_path)
     env = assert_agent_safe(res.stdout, sheet_path, run_dirs=[run], extra_paths=[tmp_path], stderr=res.stderr)
     s = env["summary"]
-    assert (s["n_sections"], s["n_animals"], s["tp"], s["fn"], s["fp"]) == (2, 2, 8, 2, 0)
-    assert s["f1"] == 16 / 18
-    assert s["count_error_percent"] == 25.0  # (0 + 50) / 2, mutlak
+    assert (s["n_sections"], s["n_animals"], s["tp"], s["fn"], s["fp"]) == (6, 6, 24, 6, 0)
+    assert s["f1"] == 48 / 54
+    assert s["count_error_percent"] == 25.0  # (0 * 3 + 50 * 3) / 6, mutlak
     assert s["direction"] == "under"
     table = pd.read_csv(tmp_path / "05_manual" / "points_sections.csv")
-    assert set(table["animal_id"]) == {"M01", "M02"}  # gerçek adlar yalnız yerel dosyada
+    assert set(table["animal_id"]) == set(ANIMALS)  # gerçek adlar yalnız yerel dosyada
 
 
 def test_missing_points_file_is_stable_error(tmp_path: Path) -> None:
@@ -91,3 +95,37 @@ def test_missing_points_file_is_stable_error(tmp_path: Path) -> None:
     res = _run(tmp_path)
     assert res.exit_code == 3
     assert json.loads(res.stdout)["error"]["code"] == "points_not_found"
+
+
+def _sheet(root: Path, keys) -> Path:  # noqa: ANN001
+    path = root / "sample_sheet.csv"
+    pd.DataFrame([{"animal_id": a, "section_id": s, "genotype": "KO", "condition": "HFpEF", "organ": "heart",
+                   "stain": "wga_ib4", "file": f"img_{a}_{s}.lif"} for a, s in keys]).to_csv(path, index=False)
+    return path
+
+
+def test_below_min_animals_withholds_every_number(tmp_path: Path) -> None:
+    # tek kesitte TP+FP programın o kesitteki sayımıdır; 6'dan az hayvanda sayı ajana gitmez (P3)
+    keys = [("M01", "S1")]
+    run = _project(tmp_path, {k: _grid(10) for k in keys}, {k: _grid(7) for k in keys})
+    res = _run(tmp_path)
+    assert res.exit_code == 4, res.stdout
+    s = assert_agent_safe(res.stdout, _sheet(tmp_path, keys), run_dirs=[run], extra_paths=[tmp_path],
+                          stderr=res.stderr)["summary"]
+    assert s["status"] == "veri yetmiyor" and s["n_animals"] == 1 and s["min_animals"] == 6
+    assert not {"tp", "fp", "fn", "f1", "count_error_percent", "direction"} & set(s)
+    human = runner.invoke(app, ["eval", "points", str(tmp_path)])
+    assert human.exit_code == 4 and "veri yetmiyor" in human.stdout and "TP=" not in human.stdout
+
+
+def test_points_use_only_tuning_animals_once_the_split_exists(tmp_path: Path) -> None:
+    # test hayvanlarında program hiç damar bulmasa da sonuç değişmez (P1)
+    tune, test = ANIMALS, [f"T{i:02d}" for i in range(1, 7)]
+    _project(tmp_path, {(a, "S1"): _grid(10) for a in tune + test},
+             {**{(a, "S1"): _grid(10) for a in tune}, **{(a, "S1"): np.empty((0, 2)) for a in test}})
+    (tmp_path / "05_manual" / "split.json").write_text(json.dumps(
+        {"seed": 1, "test_fraction": 0.5, "tune": tune, "test": test}), encoding="utf-8")
+    res = _run(tmp_path)
+    assert res.exit_code == 0, res.stdout
+    s = json.loads(res.stdout)["summary"]
+    assert s["scope"] == "tune" and s["n_animals"] == 6 and (s["tp"], s["fp"], s["fn"]) == (60, 0, 0)

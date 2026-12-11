@@ -113,7 +113,9 @@ VIEWS: dict[str, dict[str, Any]] = {
     # yalnız toplamlar: kesit ya da hayvan bazında değer yok
     "eval points": {"n_sections": int, "n_animals": int, "n_sections_missing": int, "tp": int, "fp": int, "fn": int,
                     "tolerance_um": float, "f1": float, "count_error_percent": float,
-                    "direction": frozenset({"over", "under", "none"})},
+                    "direction": frozenset({"over", "under", "none"}),
+                    "status": frozenset({"ok", "veri yetmiyor"}), "scope": frozenset({"tune", "all"}),
+                    "min_animals": int},
     # yalnız anonim kesit kodu ve neden; gerçek adlar yerelde (05_manual/suggested_sections.csv)
     "eval suggest": {"sections": [{"code": SECTION_CODE, "reason": frozenset({"looks_wrong", "random"})}],
                      "n_suggested": int, "n_looks_wrong": int, "n_random": int, "n_candidates": int,

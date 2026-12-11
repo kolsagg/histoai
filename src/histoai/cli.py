@@ -845,16 +845,26 @@ def eval_points(
     """Capillary point evaluation: the researcher's marked points (05_manual/capillary_points.csv: hayvan,
     kesit, x_um, y_um) vs the program's counted capillaries, one-to-one within a distance. Reports TP/FP/FN,
     F1 and count error; per-section table goes to 05_manual/points_sections.csv."""
-    from histoai.agent import AgentError, run_json
+    from histoai.agent import AgentError, ExitCode, run_json
     from histoai.eval.points import points_project
 
-    if json_out:
-        run_json("eval points", lambda: points_project(path, tolerance_um))
-    try:
+    def run():  # noqa: ANN202
         out = points_project(path, tolerance_um)
+        return out, None, ExitCode.OK if out["status"] == "ok" else ExitCode.GATE_FAILED
+
+    if json_out:
+        run_json("eval points", run)
+    try:
+        out, _, code = run()
     except AgentError as e:
         typer.echo(f"{e.message} {e.suggestion}", err=True)
         raise typer.Exit(int(e.exit_code)) from e
+    if out["scope"] == "tune":
+        typer.echo("tuning animals only (test animals are left out)")
+    if out["status"] != "ok":
+        typer.echo(f"points: veri yetmiyor ({out['n_animals']} animals < {out['min_animals']}); "
+                   f"table: {out['tables'][0]}")
+        raise typer.Exit(int(code))
     f1 = "n/a" if out["f1"] is None else f"{out['f1']:.3f}"
     typer.echo(f"points: {out['n_sections']} sections / {out['n_animals']} animals  TP={out['tp']} FP={out['fp']} "
                f"FN={out['fn']}  F1={f1}  count error={out['count_error_percent']:.3g}% ({out['direction']})  "

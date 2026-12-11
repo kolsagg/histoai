@@ -79,8 +79,12 @@ def _program_points(runs: list[Path]) -> dict[tuple[str, str], np.ndarray]:
 
 def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, Any]:
     """Nokta tablosunu programla karşılaştırır, kesit tablosunu ``05_manual``e yazar. Dönen sözlüğün
-    ajana giden alanları yalnız toplamlardır."""
+    ajana giden alanları yalnız toplamlardır. Ayrım varsa yalnız ayarlama hayvanları (``scope``); ``MIN_ANIMALS``
+    altında sayılar verilmez (``status`` "veri yetmiyor")."""
     from histoai.aggregate.export import find_analysis_runs
+    from histoai.eval.gate import MIN_ANIMALS
+    from histoai.eval.split import SPLIT_NAME
+    from histoai.eval.suggest import _excluded_animals
 
     runs = find_analysis_runs(Path(root))
     if not runs:
@@ -90,6 +94,8 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     if not path.is_file():
         raise AgentError("points_not_found")
     points, program = load_points(path), _program_points(runs)
+    # test hayvanları ayar aramasına hiç girmez (yerel tabloya da)
+    points = points[~points["animal_id"].isin(_excluded_animals(manual_dir, set(points["animal_id"])))]
     rows, missing = [], 0
     for (animal, section), g in points.groupby(["animal_id", "section_id"]):
         if (animal, section) not in program:
@@ -103,9 +109,13 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     df.to_csv(manual_dir / POINTS_OUT, index=False)
     tp, fp, fn = (int(df[c].sum()) for c in ("tp", "fp", "fn"))
     bias = int(df["n_program"].sum() - df["n_manual"].sum())
-    return {"n_sections": len(df), "n_animals": int(df["animal_id"].nunique()), "n_sections_missing": missing,
-            "tp": tp, "fp": fp, "fn": fn, "tolerance_um": float(tolerance_um),
+    n_animals = int(df["animal_id"].nunique())
+    base = {"n_sections": len(df), "n_animals": n_animals, "n_sections_missing": missing,
+            "tolerance_um": float(tolerance_um), "scope": "tune" if (manual_dir / SPLIT_NAME).is_file() else "all",
+            "min_animals": MIN_ANIMALS, "tables": [manual_dir / POINTS_OUT]}
+    if n_animals < MIN_ANIMALS:  # tek kesitte TP+FP o kesitin program sayımıdır: sayılar ajana gitmez (B1)
+        return {**base, "status": "veri yetmiyor"}
+    return {**base, "status": "ok", "tp": tp, "fp": fp, "fn": fn,
             "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,  # tüm kesitlerin toplamı (mikro)
             "count_error_percent": float(df["count_error_percent"].abs().mean()),  # kesit başına |hata| ortalaması
-            "direction": "over" if bias > 0 else "under" if bias < 0 else "none",
-            "tables": [manual_dir / POINTS_OUT]}
+            "direction": "over" if bias > 0 else "under" if bias < 0 else "none"}
