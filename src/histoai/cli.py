@@ -701,5 +701,28 @@ def eval_compare(
     typer.echo(f"{out['manual_rows_unused']} manual rows unmatched; tables: {', '.join(map(str, out['tables']))}")
 
 
+@eval_app.command("split")
+def eval_split(
+    path: ProjectArg = Path("."),
+    manual: Annotated[Path | None, typer.Option(help="Manual table (default: 05_manual/manual_measurements.csv)")] = None,
+    column_map: Annotated[Path | None, typer.Option("--map", help="Column map (default: 05_manual/columns.yaml)")] = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Freeze the animal-level tuning/test split (05_manual/split.json) of the manually measured animals.
+    Created once; later calls never move an animal, new animals are added by a seeded hash."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.split import split_project
+
+    if json_out:
+        run_json("eval split", lambda: split_project(path, manual, column_map))
+    try:
+        out = split_project(path, manual, column_map)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"split {out['state']}: {out['n_tune']} tuning / {out['n_test']} test animals "
+               f"({out['n_added']} added, seed {out['seed']})")
+
+
 if __name__ == "__main__":
     app()

@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import yaml
 
 from histoai.agent.contract import AgentError
@@ -58,6 +59,20 @@ def _finite(v: Any) -> Any:
     return None if isinstance(v, float) and not math.isfinite(v) else v
 
 
+def read_manual(root: Path, manual: Path | None = None, column_map: Path | None = None) -> pd.DataFrame:
+    """Elle ölçüm tablosu (varsayılan: ``05_manual`` içindeki dosyalar), sabit metinli ajan hatalarıyla."""
+    _, manual_dir = _project(root)
+    manual = Path(manual) if manual else manual_dir / MANUAL_NAME
+    column_map = Path(column_map) if column_map else manual_dir / MAP_NAME
+    if not manual.is_file() or (column_map != manual_dir / MAP_NAME and not column_map.is_file()):
+        raise AgentError("manual_not_found")
+    try:
+        mapping = yaml.safe_load(column_map.read_text(encoding="utf-8-sig")) if column_map.is_file() else None
+        return load_manual(manual, mapping)
+    except (ManualFormatError, yaml.YAMLError) as e:
+        raise AgentError("manual_bad_format") from e
+
+
 def compare_project(root: Path, manual: Path | None = None, column_map: Path | None = None) -> dict[str, Any]:
     """Programın kesit tablosunu elle ölçümle karşılaştırır, tam tabloları ``05_manual``e yazar.
     Dönen sözlüğün ``measurements`` ve ``manual_rows_unused`` alanları ajana gidebilir."""
@@ -67,15 +82,7 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
     if not runs:
         raise AgentError("not_found")
     _, manual_dir = _project(root)
-    manual = Path(manual) if manual else manual_dir / MANUAL_NAME
-    column_map = Path(column_map) if column_map else manual_dir / MAP_NAME
-    if not manual.is_file() or (column_map != manual_dir / MAP_NAME and not column_map.is_file()):
-        raise AgentError("manual_not_found")
-    try:
-        mapping = yaml.safe_load(column_map.read_text(encoding="utf-8-sig")) if column_map.is_file() else None
-        paired, unused = pair(load_program(runs), load_manual(manual, mapping))
-    except (ManualFormatError, yaml.YAMLError) as e:
-        raise AgentError("manual_bad_format") from e
+    paired, unused = pair(load_program(runs), read_manual(root, manual, column_map))
     if paired.empty:
         raise AgentError("eval_no_match")
     metrics = agreement(paired)
