@@ -88,3 +88,7 @@ Ayar önerisi yazar: `<proje>/.histoai/proposals/<id>.json` (id, created, stain,
 `summary.proposals[]`: `proposal_id`, `status` (`bekliyor` / `onaylandı` / `reddedildi` / `kapıdan geçti` / `kapıda kaldı`), `stain`, `changed_keys`, `n_changes`; `summary.counts`: durum başına sayı. Gerekçe ve ayar değerleri gitmez. Proje klasörü yoksa `project_not_found` (3).
 
 CLI'da onay komutu ve gizli bayrak yoktur; `onaylandı`/`reddedildi` durumunu yalnız UI sayfası (`ui/app.py` "Agent proposals", `proposals.decide`) verir ve kararı koşu kimliği ile o andaki ayar görüntüsüyle kaydeder. Analiz öneri dosyalarını okumaz; onaylı önerinin aday koşusu #10'un işidir.
+
+### `histoai roi-accuracy [PROJE] --json`
+
+ROI sınıflandırıcısının doğruluğunu hayvan bazında çapraz doğrulamayla (aynı hayvan hiçbir katmanda hem eğitim hem testte değil) `02_hitl_crops/roi_memory.json` etiketlerinden hesaplar. `summary`: `method` (`classifier` / `not enough labels`), `accuracy` (katmanlar üzerinden havuzlanmış; yetersiz etikette `null`), `n_labels`, `n_animals`, `n_folds`. Etiket sayısı `MIN_LABELS` altındaysa, 2'den az hayvan ya da tek sınıf varsa hata değil `not enough labels` özeti döner (çıkış kodu 0). Katman, hayvan ya da karo bazında değer ve hayvan adı gitmez; yalnız UI ("ROI classifier accuracy") katman doğruluklarını yerelde gösterir. Hayvan, hafıza kaydının `section_id` alanından (`<hayvan>/<kesit>`) alınır; bu biçimde olmayan kayıtlar (`manual`, boş) dışarıda kalır. Proje klasörü yoksa `project_not_found` (3).

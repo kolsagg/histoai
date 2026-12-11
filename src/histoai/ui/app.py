@@ -669,4 +669,24 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
                 st.text(f"Decided {it['decision'].get('at')} | run {it['decision'].get('run_id') or '-'}")
             st.divider()
 
+# ================================================================== ROI classifier accuracy (#19)
+with st.expander("ROI classifier accuracy (animal-wise cross-validation)", expanded=False):
+    from histoai.roi_classifier import accuracy_from_memory
+
+    if not P:
+        st.info("Select a project folder first.")
+    else:
+        acc = accuracy_from_memory(P.crops_root)
+        if acc["method"] != "classifier":
+            st.info(f"Not enough labels yet: {acc['n_labels']} labels from {acc['n_animals']} animals. The rule-based "
+                    "gate is used until there are enough approve/reject clicks from at least 2 animals.")
+        else:
+            st.metric("Accuracy (pooled over folds)", f"{acc['accuracy']:.1%}")
+            st.write(f"{acc['n_labels']} labels, {acc['n_animals']} animals, {acc['n_folds']} folds. "
+                     "No animal is in both the training and test part of a fold.")
+            st.dataframe(pd.DataFrame(acc["folds"]).rename(columns={"accuracy": "fold accuracy", "n_test": "test tiles"}),
+                         hide_index=True, **WIDE)
+        if acc["n_unmapped"]:
+            st.caption(f"{acc['n_unmapped']} labels could not be tied to an animal and were left out.")
+
 st.sidebar.caption(f"python {sys.version.split()[0]}")
