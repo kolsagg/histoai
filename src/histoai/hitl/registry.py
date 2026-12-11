@@ -4,7 +4,8 @@ Each version directory holds the weights file and ``model.json`` (training confi
 fingerprint, metrics, base model, device, package versions). Versions are ``v001``, ``v002``
 ... and are never overwritten, so a run snapshot that names ``wga_ib4/heart/v003`` stays
 reproducible. Refer to a model as ``<stain>/<organ>/<version>`` or ``<stain>/<organ>/latest``
-(highest version), ``.../best`` (last one that passed the eval gate, ``best.json``) or
+(highest version), ``.../best`` (last one that passed the eval gate, ``best.json``, signed with the
+approval key; unsigned or altered -> no best) or
 ``.../default`` (``best``; ``KeyError`` while no model has passed the gate yet, callers fall back to a built-in).
 """
 
@@ -125,12 +126,21 @@ class ModelRegistry:
 
     def best(self, stain: str, organ: str) -> ModelVersion | None:
         """Eval kapısından geçen son sürüm; hiç geçen yoksa ``None``."""
+        from histoai.proposals.approval import verify
+
         f = self._dir(stain, organ) / BEST_FILE
         try:
-            want = json.loads(f.read_text())["version"]
-        except (OSError, ValueError, KeyError):
+            data = json.loads(f.read_text())
+            want = data["version"]
+        except (OSError, ValueError, KeyError, TypeError):
             return None
-        return next((mv for mv in self.versions(stain, organ) if mv.version == want), None)
+        mv = next((mv for mv in self.versions(stain, organ) if mv.version == want), None)
+        # imzasız (ajanın yazdığı ya da eski sürümden kalan) ya da değiştirilmiş işaretçi kapıdan geçmiş sayılmaz
+        if mv is None or not verify(_best_payload(mv, data.get("advanced_utc")), data.get("sig")):
+            log.warning("%s/%s: best.json signature missing or invalid; ignored (no gate-passed model)",
+                        normalise_token(stain), normalise_token(organ))
+            return None
+        return mv
 
     def advance_best(self, ref: str, decision: str) -> bool:
         """``best`` işaretçisini ``ref`` sürümüne taşır; yalnız kapı kararı ``geçti`` ise. ``latest`` hep
@@ -142,9 +152,12 @@ class ModelRegistry:
         # kayan ref (latest/best/default) kapı koşusundan sonra başka sürüme kayabilir: yalnız sabit vNNN
         if not _VERSION.match(ref.removeprefix(REGISTRY_PREFIX).strip("/").split("/")[-1]):
             raise ValueError(f"{ref}: best can only advance to a pinned version (stain/organ/vNNN)")
+        from histoai.proposals.approval import sign
+
         mv = self.resolve(ref)
+        at = datetime.now(UTC).isoformat()
         (self._dir(mv.stain, mv.organ) / BEST_FILE).write_text(
-            json.dumps({"version": mv.version, "advanced_utc": datetime.now(UTC).isoformat()}))
+            json.dumps({"version": mv.version, "advanced_utc": at, "sig": sign(_best_payload(mv, at))}))
         return True
 
     def resolve(self, ref: str) -> ModelVersion:
@@ -167,6 +180,13 @@ class ModelRegistry:
             if mv.version == version:
                 return mv
         raise KeyError(f"{ref} not found; available: {[m.version for m in versions]}")
+
+
+def _best_payload(mv: ModelVersion, advanced_utc: Any) -> dict[str, Any]:
+    """best.json imzasının kapsadığı alanlar: kayıt yeri, sürüm ve ağırlık özeti (başka organa kopyalanan ya da
+    ağırlığı değiştirilen işaretçi geçmez)."""
+    return {"kind": "best", "ref": mv.ref, "weights_sha256": mv.info.get("weights_sha256"),
+            "advanced_utc": advanced_utc}
 
 
 def is_registry_ref(value: str) -> bool:

@@ -9,6 +9,15 @@ import pytest
 from histoai.hitl.registry import ModelRegistry, is_registry_ref
 
 
+@pytest.fixture(autouse=True)
+def _key(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    # best.json onay anahtarıyla imzalanır; anahtar gerçek ev klasörüne yazılmasın
+    from histoai.proposals.approval import sign
+
+    monkeypatch.setenv("HISTOAI_APPROVAL_KEY", str(tmp_path_factory.mktemp("key") / "approval.key"))
+    sign({}, create_key=True)
+
+
 @pytest.fixture
 def reg(tmp_path: Path) -> ModelRegistry:
     r = ModelRegistry(tmp_path / "models")
@@ -69,3 +78,39 @@ def test_cellpose_params_default_to_best_pinned(reg: ModelRegistry, monkeypatch:
     assert WgaSegmentationParams(backend="cellpose").cellpose_model == "wga_ib4/heart/v002"
     assert WgaSegmentationParams(backend="cellpose", cellpose_model="cyto2").cellpose_model == "cyto2"
     assert WgaSegmentationParams().cellpose_model is None  # klasik arka uç
+
+
+def _best_file(reg: ModelRegistry) -> Path:
+    return reg.root / "wga_ib4" / "heart" / "best.json"
+
+
+def test_agent_written_best_json_is_ignored(reg: ModelRegistry, caplog: pytest.LogCaptureFixture) -> None:
+    # ajan dosya aracıyla best.json yazarsa (ya da eski sürümün imzasız dosyası) kapıdan geçmemiş model
+    # varsayılan olmaz: best yok sayılır, analiz yerleşik cyto3'e döner (D1)
+    from histoai.hitl.cellpose_backend import default_model_spec
+
+    _best_file(reg).write_text('{"version": "v002"}')
+    with caplog.at_level("WARNING"):
+        assert reg.best("wga_ib4", "heart") is None
+    assert default_model_spec("wga_ib4", "heart", reg) == "cyto3"
+    assert "signature" in caplog.text
+
+
+def test_signed_best_json_edited_to_another_version_is_ignored(reg: ModelRegistry) -> None:
+    import json
+
+    reg.advance_best("wga_ib4/heart/v001", "geçti")
+    assert reg.best("wga_ib4", "heart").version == "v001"
+    f = _best_file(reg)
+    f.write_text(json.dumps({**json.loads(f.read_text()), "version": "v003"}))
+    assert reg.best("wga_ib4", "heart") is None
+
+
+def test_best_json_copied_to_another_organ_is_ignored(reg: ModelRegistry, tmp_path: Path) -> None:
+    # imza boya/organ/sürüme ve ağırlık özetine bağlı: başka bir kayda kopyalanan imzalı dosya geçmez
+    w = tmp_path / "m.bin"
+    w.write_bytes(b"m")
+    reg.register("wga_ib4", "muscle", w, {}, move=False)
+    reg.advance_best("wga_ib4/heart/v001", "geçti")
+    (reg.root / "wga_ib4" / "muscle" / "best.json").write_text(_best_file(reg).read_text())
+    assert reg.best("wga_ib4", "muscle") is None
