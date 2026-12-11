@@ -242,7 +242,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
             raise ValueError("dapi.enabled=on but no DAPI channel")
         idx = {r: info.channel_index(roles[r]) for r in ("WGA", "IB4", *(["DAPI"] if use_dapi else []))}
         notes: list[str] = []
-        px = info.pixel_size.x_um
+        px, py = info.pixel_size.x_um, info.pixel_size.y_um
         if not info.pixel_size.is_isotropic:
             notes.append("anisotropic pixels: areas use x*y, lengths use x")
         img = image[:, 0] if image.shape[1] == 1 else image.max(axis=1)
@@ -268,7 +268,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         caps_det.calibrate(calib)
 
         # 1-2. cardiomyocytes
-        cres = run_tiled(img, seg, grid, measure=measure_cells(px, idx["WGA"]),
+        cres = run_tiled(img, seg, grid, measure=measure_cells(px, idx["WGA"], py),
                          label_path=lab_dir / "cells.zarr" if on_disk else None,
                          on_tile=self.tile_hook("cardiomyocytes (WGA)", grid), skip=skip)
         cells = classify_cells(cres.objects, p.filters) if not cres.objects.empty else cres.objects
@@ -283,14 +283,14 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         roi, f = cross_sectional_roi(cres.labels, accepted_ids, px, p.roi,
                                      empty_objects(cells) if len(cells) else None)
         roi &= ~sroi.lowres(roi.shape, f)
-        roi_area_mm2 = float(roi.sum()) * (px * f) ** 2 / 1e6
+        roi_area_mm2 = float(roi.sum()) * (px * f) * (py * f) / 1e6
         if len(cells):
             cells["in_roi"] = _in_roi(roi, f, cells["centroid_y_px"], cells["centroid_x_px"])
         cm_for_ratio = cells[cells["in_roi"] & (cells["area_um2"] >= p.filters.min_area_um2)
                              & ~cells["truncated"]] if len(cells) else cells
 
         # 4. capillaries
-        kres = run_tiled(img, caps_det, grid, measure=measure_blobs(px, idx["IB4"]),
+        kres = run_tiled(img, caps_det, grid, measure=measure_blobs(px, idx["IB4"], py),
                          label_path=lab_dir / "capillaries.zarr" if on_disk else None,
                          on_tile=self.tile_hook("capillaries (IB4)", grid, paint=False), skip=skip)
         caps = kres.objects
@@ -317,7 +317,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         if use_dapi:
             ndet = nucleus_detector(p.dapi, idx["DAPI"], px)
             ndet.calibrate(calib)
-            nres = run_tiled(img, ndet, grid, measure=measure_blobs(px, idx["DAPI"]),
+            nres = run_tiled(img, ndet, grid, measure=measure_blobs(px, idx["DAPI"], py),
                              on_tile=self.tile_hook("nuclei (DAPI)", grid, paint=False), skip=skip)
             nuclei = nres.objects
             if len(nuclei):

@@ -93,6 +93,20 @@ def enclosing_circle_fill(coords: np.ndarray) -> float:
     return float(len(coords) / (math.pi * r * r)) if r > 0 else 0.0
 
 
+def min_feret_px(coords: np.ndarray) -> float:
+    """En dar çap (MinFeret, piksel): piksel karelerinin dışbükey zarfının en küçük genişliği;
+    kesit açısından etkilenmez. Zarf kenarlarına dik genişlikler arasındaki en küçüğü."""
+    corners = (coords[:, None, :] + _CORNERS[None]).reshape(-1, 2)
+    try:
+        h = corners[ConvexHull(corners).vertices]
+    except QhullError:
+        return 0.0
+    e = np.roll(h, -1, axis=0) - h
+    n = np.stack([-e[:, 1], e[:, 0]], axis=1) / np.linalg.norm(e, axis=1, keepdims=True)
+    proj = h @ n.T
+    return float((proj.max(axis=0) - proj.min(axis=0)).min())
+
+
 def _smooth(img: np.ndarray, sigma_px: float) -> np.ndarray:
     img = img.astype(np.float32)
     return ndi.gaussian_filter(img, sigma_px) if sigma_px > 0 else img
@@ -281,7 +295,10 @@ class CellposeCardiomyocyteSegmenter:
                 **self.resolved.describe()}
 
 
-def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
+def measure_cells(pixel_um: float, wga_index: int, pixel_y_um: float | None = None):  # noqa: ANN201
+    """Alan x*y piksel boyutuyla, uzunluklar x ile (eşyönsüz piksellerde yaklaşık) hesaplanır."""
+    area_px_um2 = pixel_um * (pixel_y_um or pixel_um)
+
     def _measure(lab: np.ndarray, data: np.ndarray, kept: np.ndarray) -> pd.DataFrame:
         t = pd.DataFrame(regionprops_table(
             lab, intensity_image=data[wga_index],
@@ -290,8 +307,10 @@ def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
                         "intensity_mean"),
         ))
         t = t[t["label"].isin(kept)]
-        fill = {r.label: enclosing_circle_fill(r.coords) for r in regionprops(lab) if r.label in set(t["label"])}
-        area = t["area"] * pixel_um**2
+        regs = [r for r in regionprops(lab) if r.label in set(t["label"])]
+        fill = {r.label: enclosing_circle_fill(r.coords) for r in regs}
+        feret = {r.label: min_feret_px(r.coords) * pixel_um for r in regs}
+        area = t["area"] * area_px_um2
         perim = t["perimeter_crofton"].clip(lower=1e-6) * pixel_um
         return pd.DataFrame({
             "label": t["label"],
@@ -300,6 +319,7 @@ def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
             "circularity": (4 * math.pi * area / perim**2).clip(upper=1.0),
             "major_axis_um": t["axis_major_length"] * pixel_um,
             "minor_axis_um": t["axis_minor_length"] * pixel_um,
+            "min_feret_um": t["label"].map(feret).astype(float),
             "aspect_ratio": t["axis_major_length"] / t["axis_minor_length"].clip(lower=1e-6),
             "axis_ratio": t["axis_minor_length"] / t["axis_major_length"].clip(lower=1e-6),
             "solidity": t["solidity"],
@@ -493,7 +513,7 @@ def nucleus_detector(p: DapiParams, index: int, pixel_um: float) -> BlobDetector
                         background_size_um=None, name="dapi")
 
 
-def measure_blobs(pixel_um: float, index: int):  # noqa: ANN201
+def measure_blobs(pixel_um: float, index: int, pixel_y_um: float | None = None):  # noqa: ANN201
     def _measure(lab: np.ndarray, data: np.ndarray, kept: np.ndarray) -> pd.DataFrame:
         t = pd.DataFrame(regionprops_table(
             lab, intensity_image=data[index],
@@ -509,7 +529,7 @@ def measure_blobs(pixel_um: float, index: int):  # noqa: ANN201
                 centre[r.label] = float(img[cy, cx]) / max(float(img[r.coords[:, 0], r.coords[:, 1]].mean()), 1e-6)
         return pd.DataFrame({
             "label": t["label"],
-            "area_um2": t["area"] * pixel_um**2,
+            "area_um2": t["area"] * pixel_um * (pixel_y_um or pixel_um),
             "equivalent_diameter_um": np.sqrt(4 * t["area"] / math.pi) * pixel_um,
             "centre_to_mean": t["label"].map(centre).astype(float),
             "aspect_ratio": t["axis_major_length"] / t["axis_minor_length"].clip(lower=1.0),
