@@ -8,6 +8,7 @@ olarak koşar ve kapıya girer (candidate.py); kapıdan geçen fark imzalı proj
 """
 
 from histoai.proposals.store import (
+    APPROVED,
     ID_RE,
     PENDING,
     STATUSES,
@@ -19,5 +20,5 @@ from histoai.proposals.store import (
     shown_hash,
 )
 
-__all__ = ["ID_RE", "PENDING", "STATUSES", "Proposal", "create_proposal", "decide", "latest_run_id",
+__all__ = ["APPROVED", "ID_RE", "PENDING", "STATUSES", "Proposal", "create_proposal", "decide", "latest_run_id",
            "list_proposals", "shown_hash"]

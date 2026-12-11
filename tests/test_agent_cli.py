@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,7 @@ def test_status_json_failed_run_names_section_only_by_anonymous_code(tmp_path: P
     from histoai.metadata import SampleSheet
 
     s = SampleSheet.load(study).samples[1]
+    shutil.copy(study, tmp_path / "sample_sheet.csv")  # kod evreni projenin numune listesidir (S4)
     _fake_run(tmp_path / "01_analysis", {
         "state": "failed", "sections_done": 1, "sections_total": 3, "section": f"{s.animal_id}/{s.section_id}",
         "error": f"{s.animal_id}/{s.section_id}: cannot read {s.file} ({s.genotype}, {s.condition})"})

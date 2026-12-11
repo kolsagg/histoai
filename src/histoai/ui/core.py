@@ -361,15 +361,21 @@ def _get(d: dict[str, Any], path: str) -> Any:
     return d
 
 
-def param_defaults(stain: str) -> dict[str, Any]:
-    """Current defaults for the controls exposed in the UI (read from the plugin's Params)."""
+def param_defaults(stain: str, project: Path | None = None) -> dict[str, Any]:
+    """Başlangıç değerleri: eklenti varsayılanı, üstüne proje varsayılanı (``<proje>/.histoai/defaults.json``,
+    ``analyze`` ile aynı öncelik: eklenti < proje < --params). ``project``: numune listesinin klasörü."""
     full = get_plugin(stain).Params().model_dump(mode="json")
+    if project is not None:
+        from histoai.proposals.defaults import project_defaults
+
+        full = merge(full, project_defaults(project, stain))
     return {c.path: _get(full, c.path) for c in PARAM_CONTROLS.get(stain, [])}
 
 
-def param_overrides(stain: str, values: dict[str, Any]) -> dict[str, Any]:
-    """Nested override dict with only the values that differ from the defaults, validated."""
-    defaults = param_defaults(stain)
+def param_overrides(stain: str, values: dict[str, Any], project: Path | None = None) -> dict[str, Any]:
+    """Nested override dict with only the values that differ from the defaults, validated. Taban, kutuların
+    başladığı değerle aynıdır (eklenti + proje): dokunulmayan kutu proje varsayılanını ne düşürür ne tekrar yollar."""
+    defaults = param_defaults(stain, project)
     nested: dict[str, Any] = {}
     for path, v in values.items():
         if path in defaults and v != defaults[path]:

@@ -89,7 +89,7 @@ def _quality_features(arr: np.ndarray) -> dict[str, float]:
 
 
 def extract_tile_features(rgb_tile: np.ndarray) -> dict[str, float]:
-    """Extracts a morphological, intensity, cell-shape and quality descriptor from an RGB tile (R=WGA, G=IB4, B=DAPI)."""
+    """RGB karodan morfoloji, yoğunluk, hücre şekli ve kalite tanımlayıcısı çıkarır (R=WGA, G=IB4, B=DAPI)."""
     arr = rgb_tile.astype(np.float32)
     if arr.max() > 1.0:
         arr = arr / (255.0 if arr.max() <= 255.0 else 65535.0)

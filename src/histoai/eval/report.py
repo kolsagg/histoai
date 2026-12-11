@@ -7,41 +7,31 @@ isteğe bağlı ``gate_result.json`` (eval gate). Anonim kod ajanın gördüğü
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from histoai.agent.view import section_code
-from histoai.eval.gate import RESULT_NAME
+from histoai.agent.status import read_json
+from histoai.eval.codes import code_table
+from histoai.eval.gate import FAILED, INSUFFICIENT, PASSED, RESULT_NAME
 from histoai.eval.project import METRICS_OUT, SECTIONS_OUT
 
 WORST_N = 5
 # kapı kararı (ölçüm başına "change") -> durum
-STATUS = {"better": "geçti", "worse": "kaldı", "no_change": "veri yetmiyor", "too_few_animals": "veri yetmiyor"}
+STATUS = {"better": PASSED, "worse": FAILED, "no_change": INSUFFICIENT, "too_few_animals": INSUFFICIENT}
 EXPLAIN = {
-    "geçti": "Yeni ayar elle ölçüme eskisinden belirgin biçimde daha yakın.",
-    "kaldı": "Yeni ayar elle ölçümden eskisinden belirgin biçimde daha uzak.",
-    "veri yetmiyor": "Fark gürültüden ayırt edilemiyor ya da test hayvanı az; daha çok hayvan ölçülmeli.",
+    PASSED: "Yeni ayar elle ölçüme eskisinden belirgin biçimde daha yakın.",
+    FAILED: "Yeni ayar elle ölçümden eskisinden belirgin biçimde daha uzak.",
+    INSUFFICIENT: "Fark gürültüden ayırt edilemiyor ya da test hayvanı az; daha çok hayvan ölçülmeli.",
 }
 NEXT = {"compare": "histoai eval template, elle ölçümü doldurup histoai eval compare <proje>"}
 
 
-def _read_json(p: Path) -> dict[str, Any] | None:
-    try:
-        v = json.loads(p.read_text(encoding="utf-8"))
-        return v if isinstance(v, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
-def section_names(sections: pd.DataFrame) -> pd.DataFrame:
-    """Kod -> gerçek ad. Sıra: (hayvan, kesit) sıralı benzersiz çiftler, 1 tabanlı."""
-    pairs = sections[["animal_id", "section_id"]].astype(str).drop_duplicates().sort_values(
-        ["animal_id", "section_id"], ignore_index=True)
-    return pairs.assign(code=[section_code(i + 1) for i in range(len(pairs))],
-                        name=pairs["animal_id"] + " / " + pairs["section_id"])[["code", "name", "animal_id", "section_id"]]
+def section_names(root: Path, sections: pd.DataFrame) -> pd.DataFrame:
+    """Kod -> gerçek ad; kodlar tüm yüzeylerle aynı evrenden (``eval.codes``)."""
+    t = code_table(root, sections)
+    return t.assign(name=t["animal_id"] + " / " + t["section_id"])[["code", "name", "animal_id", "section_id"]]
 
 
 def _measurement_rows(metrics: pd.DataFrame, gate: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -66,8 +56,8 @@ def build_report(root: Path) -> dict[str, Any]:
         metrics = pd.read_csv(met_p)
     except (OSError, ValueError, pd.errors.ParserError):
         return {"missing": [NEXT["compare"]], "measurements": [], "decision": None, "gate_missing": True}
-    gate = _read_json(manual_dir / RESULT_NAME)
-    names = section_names(sections)
+    gate = read_json(manual_dir / RESULT_NAME)
+    names = section_names(root, sections)
     code_of = {(a, s): c for a, s, c in zip(names["animal_id"], names["section_id"], names["code"], strict=True)}
     sections = sections.assign(code=[code_of[(a, s)] for a, s in zip(sections["animal_id"], sections["section_id"],
                                                                      strict=True)],

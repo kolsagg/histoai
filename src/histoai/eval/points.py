@@ -19,8 +19,9 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
 from histoai.agent.contract import AgentError
-from histoai.eval.project import _project, analysis_dir
-from histoai.eval.tables import PROGRAM_COLUMNS
+from histoai.eval.metrics import direction
+from histoai.eval.project import project_runs
+from histoai.eval.tables import PROGRAM_COLUMNS, runs_by_age
 
 POINTS_NAME = "capillary_points.csv"
 POINTS_OUT = "points_sections.csv"
@@ -64,7 +65,7 @@ def load_points(path: Path) -> pd.DataFrame:
 def _program_points(runs: list[Path]) -> dict[tuple[str, str], np.ndarray]:
     """Kesit -> sayılan kapiller merkezleri; aynı kesit birden çok koşuda varsa en son yazılan koşu."""
     out: dict[tuple[str, str], np.ndarray] = {}
-    for d in sorted(runs, key=lambda d: (d / "sections.csv").stat().st_mtime):
+    for d in runs_by_age(runs):
         sec = pd.read_csv(d / "sections.csv", dtype={"animal_id": str, "section_id": str})
         # kapiller ölçümü olmayan satır yer tutucudur, eşleşmiş sayılmaz; kapiller tablosu boşsa dosyada satır olmaz
         real = sec[sec.get(PROGRAM_COLUMNS["capillary_density"], pd.Series(index=sec.index)).notna()]
@@ -85,22 +86,17 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     """Nokta tablosunu programla karşılaştırır, kesit tablosunu ``05_manual``e yazar. Dönen sözlüğün
     ajana giden alanları yalnız toplamlardır. Ayrım varsa yalnız ayarlama hayvanları (``scope``); ``MIN_ANIMALS``
     altında sayılar verilmez (``status`` "veri yetmiyor")."""
-    from histoai.aggregate.export import find_analysis_runs
-    from histoai.eval.gate import MIN_ANIMALS
-    from histoai.eval.split import SPLIT_NAME
-    from histoai.eval.suggest import _excluded_animals
+    from histoai.eval.gate import INSUFFICIENT, MIN_ANIMALS
+    from histoai.eval.split import SPLIT_NAME, excluded_animals
 
-    runs = find_analysis_runs(analysis_dir(root))
-    if not runs:
-        raise AgentError("not_found")
-    _, manual_dir = _project(root)
+    runs, manual_dir = project_runs(root)
     path = manual_dir / POINTS_NAME
     if not path.is_file():
         raise AgentError("points_not_found")
     # yalnız en son tek koşu: koşulardan kesit kesit karışım, eksik kesitli iki çağrıyı tam gösterebilir (B1)
-    points, program = load_points(path), _program_points([max(runs, key=lambda d: (d / "sections.csv").stat().st_mtime)])
+    points, program = load_points(path), _program_points(runs[-1:])
     # test hayvanları ayar aramasına hiç girmez (yerel tabloya da)
-    points = points[~points["animal_id"].isin(_excluded_animals(manual_dir, set(points["animal_id"])))]
+    points = points[~points["animal_id"].isin(excluded_animals(root, set(points["animal_id"])))]
     rows, missing = [], 0
     for (animal, section), g in points.groupby(["animal_id", "section_id"]):
         if (animal, section) not in program:
@@ -121,8 +117,8 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     # tek kesitte TP+FP o kesitin program sayımıdır; eksik kesitli iki çağrının farkı da öyle: sayılar yalnız
     # işaretli kesitlerin hepsi koşuda varken ve en az MIN_ANIMALS hayvanda ajana gider (B1)
     if missing or n_animals < MIN_ANIMALS:
-        return {**base, "status": "veri yetmiyor"}
+        return {**base, "status": INSUFFICIENT}
     return {**base, "status": "ok", "tp": tp, "fp": fp, "fn": fn,
             "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,  # tüm kesitlerin toplamı (mikro)
             "count_error_percent": float(df["count_error_percent"].abs().mean()),  # kesit başına |hata| ortalaması
-            "direction": "over" if bias > 0 else "under" if bias < 0 else "none"}
+            "direction": direction(bias)}
