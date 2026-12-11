@@ -12,6 +12,7 @@ from typing import Annotated
 
 import dask
 import typer
+from typer.core import TyperGroup
 
 from histoai.core.device import select_device
 from histoai.core.provenance import RunRecord
@@ -20,7 +21,21 @@ from histoai.io import ChannelMapper, SeriesInfo, open_image
 from histoai.io.export import write_ome_zarr
 from histoai.qc import save_thumbnail
 
-app = typer.Typer(add_completion=False, no_args_is_help=True,
+
+class _AgentGroup(TyperGroup):
+    """``--json`` kipinde argüman hataları da zarf olur, stderr boş kalır (histoai.agent.json_mode)."""
+
+    def main(self, args=None, prog_name=None, complete_var=None, standalone_mode=True, **extra):
+        argv = list(sys.argv[1:] if args is None else args)
+        if "--json" not in argv:
+            return super().main(args, prog_name, complete_var, standalone_mode, **extra)
+        from histoai.agent.json_mode import json_main
+
+        command = argv[0] if argv and argv[0] in self.commands else "unknown"  # ajana yalnız kayıtlı komut adı
+        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command)
+
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, cls=_AgentGroup,
                   help="HistoAI: reproducible histology quantification.")
 sheet_app = typer.Typer(no_args_is_help=True, help="Sample sheet tools.")
 app.add_typer(sheet_app, name="sheet")
@@ -478,6 +493,32 @@ def device(prefer: str = "auto") -> None:
     d = select_device(prefer)
     typer.echo(f"{d.name} ({d.reason}; torch {d.torch_version}); "
                f"python {sys.version.split()[0]}; cpus {os.cpu_count()}")
+
+
+# --------------------------------------------------------------------------- agent (--json)
+JsonOpt = Annotated[bool, typer.Option("--json", help="Agent mode: one JSON envelope on stdout, logs on "
+                                       "stderr, fixed exit codes (docs/agent-cli.md).")]
+
+
+@app.command()
+def status(
+    path: Annotated[Path, typer.Argument(help="Project folder or `histoai analyze --out` folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """State of the analysis runs (running / done / failed), sections processed and duration."""
+    from histoai.agent import AgentError, collect_status, run_json
+
+    if json_out:
+        run_json("status", lambda: collect_status(path))
+    try:
+        runs = collect_status(path)["runs"]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for r in runs:
+        failed = f"  failed at {r['failed_section']}" if r.get("failed_section") else ""
+        typer.echo(f"{r['stain']}: {r['state']}  {r['sections_done']}/{r['sections_total']} sections  "
+                   f"{r['duration_s']}s  {r['run_id'] or ''}{failed}")
 
 
 # --------------------------------------------------------------------------- ui

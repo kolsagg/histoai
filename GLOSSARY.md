@@ -44,3 +44,7 @@ _Avoid_: fibroz (tek başına; toplam ve perivasküler de var)
 **Elle ölçüm (ground truth)**:
 Arkadaşın elle ölçtüğü doğru değerler; programın çıktısıyla karşılaştırılacak referans. Verinin biçimi henüz bilinmiyor (Q13).
 _Avoid_: altın standart, etiket
+
+**Anonim kesit kodu (`kesit-NN`)**:
+Ajana bir kesitten söz edilmesi gerektiğinde gerçek ad yerine giden kod; NN, kesitin o koşudaki sırasıdır (1'den başlar). Kodun gerçek kesitle eşleşmesi yalnız yerelde, arayüzde görülür.
+_Avoid_: kesit adı, numune kodu

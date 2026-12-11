@@ -19,7 +19,8 @@ Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve h
 | `hitl/` | kırpık dışa aktarma, hayvan bazlı train/val bölme, Cellpose eğitimi/eval, model kayıt defteri (`models/<stain>/<organ>/vNNN/`), Napari widget'ları | cellpose, torch, napari | `plugins/`, `models/` |
 | `ui/` | Streamlit sayfası (`app.py`) + başsız UI mantığı (`core.py`, koddan çıkarıldı: README'ye göre) | streamlit | CLI komutları |
 | `fixtures/` | doğruluk referanslı sentetik kesitler (testler ve demo) | numpy | `tests/` |
-| `cli.py` | `histoai` komutları: inspect, sheet, analyze, aggregate, convert, fixtures, hitl, ui, plugins, device | typer | hepsi |
+| `agent/` | ajan (Claude Code) sözleşmesi: `--json` zarfı, sabit çıkış kodları, izin listeli ajan görünümü (`view.py` `VIEWS`, gizlilik tek noktada), `--json` kipinde stderr'in `01_analysis/agent.log`'a yönlendirilmesi, `status` durum okuyucu; belge `docs/agent-cli.md` | typer | `cli.py`, koşu klasörleri |
+| `cli.py` | `histoai` komutları: inspect, sheet, analyze, aggregate, convert, fixtures, hitl, ui, plugins, device, status | typer | hepsi |
 
 ## Data
 - Girdi: `.lif` dosyaları ve örnek tablosu (CSV); disk üzerinde yerinde okunur. Çıktı klasörü `HISTOAI_OUTPUT_DIR` ile (harici diske) yönlendirilebilir.
@@ -39,6 +40,6 @@ Arkadaşın Mac'inde yerel venv (`pip install -e ".[lif,dev,ml,gui,ui]"`). Dağ�
 - P1: eval sistemi, programın çıktısı ile elle ölçümün karşılaştırılması ve kapı.
 - P2: inceleme raporundaki hata düzeltmeleri (reports/2026-12-11-histoai-inceleme.md).
 - P3: Qwen kapısının yerine kullanıcı tıklamalarından eğitilen küçük yerel sınıflandırıcı (O1).
-- P4: ajan CLI: `--json`, çıkış kodları, status/explain, propose.
+- P4: ajan CLI: `--json` zarfı, çıkış kodları ve `status` hazır (`agent/`); explain, propose, eval komutları planlı.
 - P5: arayüz sayfaları, arkadaşın gözden geçirmesi için.
 - P6: küçük skill ve learnings.md.
