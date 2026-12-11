@@ -707,4 +707,52 @@ with st.expander("Sections worth measuring by hand (suggested)", expanded=False)
                        "codes; real names are shown here.")
             st.dataframe(pd.read_csv(sug_path).drop(columns=["score"]), hide_index=True, **WIDE)
 
+# ================================================================== eval raporu (#7): anonim kod -> ad eşleşmesi yalnız burada
+with st.expander("Eval raporu (program elle ölçüme ne kadar yakın)", expanded=False):
+    from histoai.eval.report import build_report
+
+    if not P:
+        st.info("Önce bir proje klasörü seçin.")
+    else:
+        rep = build_report(P.root)
+        if rep["missing"]:
+            st.info("Henüz eval sonucu yok. Çalıştırın: " + rep["missing"][0])
+        else:
+            # veriden gelen metin Markdown değil düz metin olarak gösterilir
+            colors = {"geçti": "green", "kaldı": "red", "veri yetmiyor": "orange"}
+            if rep["gate_missing"]:
+                st.caption("Kapı sonucu yok: yalnız elle ölçümle uyum gösteriliyor. "
+                           "Yeni ayarı denemek için `histoai eval gate` çalıştırın.")
+            elif rep["decision"]:
+                st.text(f"Genel karar: {rep['decision']}")
+            for m in rep["measurements"]:
+                st.markdown(f":{colors.get(m['status'], 'gray')}[**{m['status'] or 'kapı yok'}**]")
+                direction = {"over": "fazla", "under": "az", "none": "doğru"}[m["direction"]]
+                st.text(f"{m['measurement']}: program ortalama {abs(m['bias']):.3g} {direction} ölçüyor; "
+                        f"kesitlerin %95'inde fark {m['loa_low']:.3g} ile {m['loa_high']:.3g} arasında; "
+                        f"ortalama yüzde hata %{m['percent_error']:.1f} ({m['n_sections']} kesit, {m['n_animals']} hayvan).")
+                if m["explain"]:
+                    st.text(m["explain"])
+            import altair as alt
+
+            ba = rep["bland_altman"]
+            pick = st.selectbox("Bland-Altman grafiği (her nokta bir kesit; yatay: iki ölçümün ortalaması, "
+                                "dikey: program eksi elle)", [m["measurement"] for m in rep["measurements"]],
+                                key="rep_ba")
+            d = ba[ba["measurement"] == pick]
+            row = next(m for m in rep["measurements"] if m["measurement"] == pick)
+            lines = pd.DataFrame({"y": [row["bias"], row["loa_low"], row["loa_high"]]}).dropna()
+            pts = alt.Chart(d).mark_circle(size=70, opacity=0.8).encode(
+                x=alt.X("mean:Q", title="ortalama", scale=alt.Scale(zero=False)), y=alt.Y("difference:Q", title="fark"),
+                tooltip=["code", alt.Tooltip("mean:Q", format=".3g"), alt.Tooltip("difference:Q", format=".3g")])
+            st.altair_chart((pts + alt.Chart(lines).mark_rule(strokeDash=[4, 4]).encode(y="y:Q")).properties(height=320),
+                            **WIDE)
+            st.text(f"En kötü {len(rep['worst'])} kesit (yüzde hataya göre):")
+            st.dataframe(rep["worst"].rename(columns={"code": "kod", "measurement": "ölçüm", "manual": "elle",
+                                                      "program": "program", "percent_error": "yüzde hata"}),
+                         hide_index=True, **WIDE)
+            with st.expander("Kod - gerçek ad eşleşmesi (ajana gitmez)"):
+                st.dataframe(rep["names"][["code", "name"]].rename(columns={"code": "kod", "name": "ad"}),
+                             hide_index=True, **WIDE)
+
 st.sidebar.caption(f"python {sys.version.split()[0]}")
