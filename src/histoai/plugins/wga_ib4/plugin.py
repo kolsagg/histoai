@@ -9,7 +9,7 @@ pixels), then the label images are fused geometrically. Per section:
    its rejection reason, and rejected candidates are drawn dim + dashed on the QC images;
 3. cross-sectional ROI = accepted cells, closed over membranes, vessels left out;
 4. IB4 alone -> ``cap_labels``: white top-hat background suppression, small-object detection
-   tuned to ~5 µm capillaries, large vessel endothelium (equivalent diameter > 14 µm) and
+   tuned to ~5 µm capillaries, large vessel endothelium (Q-VAT vessel diameter > 14 µm) and
    streaks excluded;
 5. fusion (:mod:`histoai.plugins.wga_ib4.fusion`): capillaries centred inside ``cm_interior``
    (accepted myocytes eroded by 1.5 µm) are discarded; the rest, inside the ROI, give count,

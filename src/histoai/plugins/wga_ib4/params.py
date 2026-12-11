@@ -65,8 +65,8 @@ def wga_ib4_filters() -> CardiomyocyteFilters:
 
 class CapillaryParams(_Strict):
     """IB4 channel alone: white top-hat background suppression, then small-object detection
-    tuned to ~5 µm capillaries. Large vessel endothelium (equivalent diameter above
-    ``max_equivalent_diameter_um``) is excluded."""
+    tuned to ~5 µm capillaries. Large vessel endothelium (vessel diameter above
+    ``max_equivalent_diameter_um``, the Q-VAT capillary/large-vessel separation) is excluded."""
 
     capillary_diameter_um: float = Field(5.0, gt=0, description="Expected capillary diameter "
                                          "(QC marker size; endothelial nucleus matching radius)")
@@ -95,8 +95,9 @@ class CapillaryParams(_Strict):
     dedup_min_distance_um: float = Field(
         4.0, ge=0, description="Objects with centroids closer than this are one capillary (oblique cuts)")
     max_equivalent_diameter_um: float = Field(
-        14.0, gt=0, description="Large vessel endothelium: IB4 components (holes filled) and "
-        "detected objects with a larger equivalent diameter are excluded")
+        14.0, gt=0, description="Q-VAT capillary/large-vessel separation threshold: IB4 components "
+        "whose vessel diameter (largest disk inscribed in the convex hull, so open endothelial arcs "
+        "count with their lumen) and detected objects whose equivalent diameter exceed it are excluded")
     max_aspect_ratio: float = Field(3.0, ge=1, description="Per detected capillary")
     max_component_aspect_ratio: float = Field(
         4.0, ge=1, description="IB4 blobs more elongated than this (longitudinal capillary "

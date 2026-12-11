@@ -79,3 +79,40 @@ def test_ratio_numerator_is_capillary_shares_of_ratio_cells(mixed) -> None:
     assert summ["capillaries_on_ratio_cm"] == pytest.approx(counted.ratio_share.sum())
     assert summ["capillary_to_cm_ratio"] == pytest.approx(summ["capillaries_on_ratio_cm"] / summ["n_cm_in_roi"])
     assert summ["capillary_density_per_mm2"] == pytest.approx(summ["n_capillaries_in_roi"] / summ["roi_area_mm2"])
+
+
+# (merkez y, x piksel, dış çap µm, endotel duvarı açık mı): kapalı halkalar ve C biçimli açık yaylar
+VESSELS = [(160, 160, 16.0, False), (160, 480, 16.0, True), (480, 160, 24.0, True), (320, 320, 30.0, False),
+           (480, 480, 20.0, True)]
+
+
+def _paint_vessels(image: np.ndarray) -> np.ndarray:
+    """Bilinen yerlere arteriyol/venül çizer: IB4 endotel halkası (2 µm), karanlık lümen, WGA adventisya."""
+    img = image.copy()
+    yy, xx = np.mgrid[0:img.shape[1], 0:img.shape[2]]
+    for cy, cx, d, gap in VESSELS:
+        r = np.hypot(yy - cy, xx - cx) * PX
+        body, wall = r <= d / 2, (r > d / 2) & (r <= d / 2 + 1.0)
+        endo = body & (r > d / 2 - 2.0)
+        if gap:
+            endo &= np.abs(np.arctan2(yy - cy, xx - cx)) > 0.6  # ~70 derecelik açıklık
+        img[0][body], img[0][wall] = 300, 9000
+        img[1][body | wall] = 250
+        img[1][endo] = 6000
+    return img
+
+
+@pytest.fixture(scope="module")
+def vessels(tmp_path_factory: pytest.TempPathFactory):
+    s = generate_wga_ib4_section(SectionParams(height_px=640, width_px=640, longitudinal_fraction=0.0,
+                                               include_vessel=False, seed=4))
+    return s, _analyze(_paint_vessels(s.image), tmp_path_factory.mktemp("vessels"))
+
+
+def test_large_vessel_is_not_cut_into_capillaries(vessels) -> None:
+    """Q-VAT ayrımı: çapı 14 µm'yi aşan damarın (açık yay dahil) hiçbir parçası kapiller olarak çıkmaz."""
+    _, res = vessels
+    caps = res.tables["capillaries"]
+    for cy, cx, d, _gap in VESSELS:
+        inside = np.hypot(caps.centroid_y_px - cy, caps.centroid_x_px - cx) * PX <= d / 2 + 1.0
+        assert not inside.any(), (d, _gap)  # damar içinde hiçbir kapiller adayı (sayılan ya da atılan) yok
