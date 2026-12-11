@@ -19,7 +19,8 @@ def deny_rules(folders: Iterable[str]) -> list[str]:
     # araçlarıyla yazıp eval'e okutamasın (eval/project.py read_manual, compare/points)
     from histoai.ui.core import PROJECT_SUBDIRS
 
-    rules += [f"Edit(/{PROJECT_SUBDIRS[k]}/**)" for k in ("manual", "analysis")]
+    # model kaydı: ajan best.json yazıp kapıdan geçmemiş modeli varsayılan yapamasın (D1)
+    rules += [f"Edit(/{PROJECT_SUBDIRS[k]}/**)" for k in ("manual", "analysis", "models")]
     # Öneri onayı ve proje varsayılanı (.histoai/) ile bu izin dosyası ajanın dosya araçlarıyla yazılamaz;
     # onay imza anahtarı (~/.histoai/, proposals/approval.py ile aynı) okunamaz/yazılamaz; aday koşular
     # kesit bazında sonuç tutar. shortcut: kabuk/Python çalıştıran ajanı durdurmaz, gerekirse ayrı OS kullanıcısı

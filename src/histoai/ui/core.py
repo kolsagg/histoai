@@ -605,7 +605,7 @@ class ProjectPaths:
     def ensure(self) -> ProjectPaths:
         for d in (*(self.root / v for v in PROJECT_SUBDIRS.values()), self.internal):
             d.mkdir(parents=True, exist_ok=True)
-        write_deny_rules(self.root, (v for k, v in PROJECT_SUBDIRS.items() if k != "models"))
+        write_deny_rules(self.root, PROJECT_SUBDIRS.values())
         return self
 
     def stain_run(self, stain: str) -> Path | None:
