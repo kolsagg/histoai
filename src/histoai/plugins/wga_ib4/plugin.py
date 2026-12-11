@@ -64,11 +64,13 @@ from histoai.plugins.wga_ib4.segment import (
     CellposeCardiomyocyteSegmenter,
     ClassicalCardiomyocyteSegmenter,
     TileSegmenter,
+    _smooth,
     capillary_detector,
     measure_blobs,
     measure_cells,
     nucleus_detector,
 )
+from histoai.plugins.wga_ib4.tissue import calibration_tiles, drop_outside_tissue, section_tissue, tissue_pixels
 from histoai.qc.overlays import PointLayer, base_rgb, render_overlay, save_png
 
 CAT_ACCEPTED, CAT_SHAPE, CAT_OTHER = 1, 2, 3
@@ -257,18 +259,33 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         if on_disk:
             lab_dir.mkdir(parents=True, exist_ok=True)
 
-        calib = [read_tile(img, t) for t in grid.sample(p.tiling.calibration_tiles)]
-
         # 0. Smart ROI gate: before any Cellpose/MPS model is created 
         sroi = self._smart_roi_gate(img, idx, px, sample, out_dir, notes)
         skip = sroi.skip_tiles(grid)
+        # doku maskesi (F3); eşikler yalnız doku içeren, kapıdan geçen karolardan (F2)
+        tm, sig = p.tissue_mask, p.segmentation.smooth_sigma_um
+        tissue_thr, ok, f_ok = section_tissue(img, idx["WGA"], px, sig, tm)
+        ok = ok & ~sroi.lowres(ok.shape, f_ok)
+        calib = [read_tile(img, t) for t in calibration_tiles(grid, p.tiling.calibration_tiles, ok, f_ok,
+                                                              tm.calibration_min_tissue_frac)]
         seg = self._segmenter(px, idx["WGA"], device.name)
         seg.calibrate(calib)
         caps_det = capillary_detector(p.capillaries, idx["IB4"], px)
         caps_det.calibrate(calib)
 
         # 1-2. cardiomyocytes
-        cres = run_tiled(img, seg, grid, measure=measure_cells(px, idx["WGA"], py),
+        segment: Callable[[np.ndarray], np.ndarray] = seg
+        if tissue_thr is not None:
+            def tissue_of(sm: np.ndarray) -> np.ndarray:
+                return tissue_pixels(sm, tissue_thr, tm.fill_holes_um2 / (px * py))
+
+            if isinstance(seg, ClassicalCardiomyocyteSegmenter):
+                seg.tissue_fn = tissue_of
+            else:  # Cellpose: dokuda olmayan nesneler sonradan silinir
+                def segment(d: np.ndarray) -> np.ndarray:
+                    return drop_outside_tissue(seg(d), tissue_of(_smooth(d[idx["WGA"]], sig / px)),
+                                               tm.min_cell_tissue_frac)
+        cres = run_tiled(img, segment, grid, measure=measure_cells(px, idx["WGA"], py),
                          label_path=lab_dir / "cells.zarr" if on_disk else None,
                          on_tile=self.tile_hook("cardiomyocytes (WGA)", grid), skip=skip)
         cells = classify_cells(cres.objects, p.filters) if not cres.objects.empty else cres.objects
@@ -439,6 +456,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
             "device": device.name, "device_reason": device.reason,
             "n_tiles": grid.n_tiles, "tile_px": grid.tile, "overlap_px": grid.overlap,
             "n_truncated_objects": int(cells["truncated"].sum()) if len(cells) else 0,
+            "tissue_threshold": tissue_thr,
             **seg.describe(), **caps_det.describe(),
         }
         if summary["n_truncated_objects"]:
