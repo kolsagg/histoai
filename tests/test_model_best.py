@@ -114,3 +114,40 @@ def test_best_json_copied_to_another_organ_is_ignored(reg: ModelRegistry, tmp_pa
     reg.advance_best("wga_ib4/heart/v001", "geçti")
     (reg.root / "wga_ib4" / "muscle" / "best.json").write_text(_best_file(reg).read_text())
     assert reg.best("wga_ib4", "muscle") is None
+
+
+def test_analysis_of_a_project_sheet_uses_the_project_registry_best(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    # ajanın kabuğundan, başka bir çalışma klasöründe: analiz projenin 03_models kaydındaki best'i kullanır,
+    # ./models'i değil (D2)
+    import json
+
+    import fake_cellpose
+    from typer.testing import CliRunner
+
+    import histoai.core.engine  # noqa: F401 - sahte torch'tan önce yüklensin (array kütüphaneleri torch'u yoklar)
+    from histoai.cli import app
+    from histoai.fixtures import SectionParams, write_fixture_set
+    from histoai.hitl.registry import ENV_MODELS_DIR
+    from histoai.ui.core import ProjectPaths
+
+    fake_cellpose.install(monkeypatch)
+    monkeypatch.delenv(ENV_MODELS_DIR, raising=False)
+    sheet = write_fixture_set(tmp_path / "proje", animals_per_group=1, sections_per_animal=1,
+                              base=SectionParams(height_px=256, width_px=256, pixel_size_um=0.5))
+    reg = ModelRegistry(ProjectPaths(sheet.parent).models)
+    for i in range(2):
+        w = tmp_path / f"m{i}.json"
+        w.write_text(json.dumps({"fake": True}))
+        reg.register("wga_ib4", "heart", w, {}, move=False)
+    reg.advance_best("wga_ib4/heart/v001", "geçti")
+    decoy = ModelRegistry(tmp_path / "cwd" / "models")  # ajanın açabileceği göreli kayıt: kullanılmamalı
+    decoy.register("wga_ib4", "heart", w, {}, move=False)
+    monkeypatch.chdir(decoy.root.parent)
+    animal = sheet.read_text(encoding="utf-8").splitlines()[1].split(",")[0]
+    out = tmp_path / "run"
+    res = CliRunner().invoke(app, ["analyze", str(sheet), "--backend", "cellpose", "--out", str(out),
+                                   "--animal", animal, "--no-live"])
+    assert res.exit_code == 0, res.output
+    used = json.loads((out / "params_wga_ib4.json").read_text(encoding="utf-8"))["params"]["segmentation"]
+    assert used["cellpose_model"] == "wga_ib4/heart/v001"

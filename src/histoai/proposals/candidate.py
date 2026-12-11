@@ -73,10 +73,10 @@ def run_analysis(project: Path, stain: str, out: Path, params: dict[str, Any] | 
 
 
 def _registry(project: Path):  # noqa: ANN202 - hitl.registry yalnız gerektiğinde yüklenir
-    from histoai.hitl.registry import ModelRegistry, default_models_dir
+    from histoai.hitl.registry import ModelRegistry, project_models_dir
 
-    # analiz alt süreci cwd=project ile koşar: göreli model klasörü projeye göre
-    return ModelRegistry(project / default_models_dir())
+    # analiz alt süreci projenin numune listesini okur, aynı kaydı seçer (cli.py analyze)
+    return ModelRegistry(project_models_dir(project))
 
 
 def _pin_models(project: Path, changes: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

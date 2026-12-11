@@ -37,6 +37,15 @@ def default_models_dir() -> Path:
     return Path(os.environ.get(ENV_MODELS_DIR, "models")).expanduser()
 
 
+def project_models_dir(project: Path) -> Path:
+    """Projenin model kaydı: ``HISTOAI_MODELS_DIR`` verilmişse o (UI proje açınca onu ``03_models`` yapar),
+    yoksa ``<proje>/03_models``; çalışma klasörüne göre ``./models`` yalnız projesiz koşular içindir."""
+    from histoai.ui.core import ProjectPaths
+
+    env = os.environ.get(ENV_MODELS_DIR)
+    return Path(env).expanduser() if env else ProjectPaths(Path(project)).models
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
