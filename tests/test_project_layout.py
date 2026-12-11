@@ -85,3 +85,29 @@ def test_save_project_sheet_backs_up(study: Path, tmp_path: Path) -> None:
     assert path == proj.sample_sheet and backup is None
     _, backup = core.save_project_sheet(df, proj)
     assert backup is not None and backup.parent == proj.internal / "sheet_backups" and backup.read_text()
+
+
+def _deny(root: Path) -> list[str]:
+    return json.loads((root / ".claude" / "settings.json").read_text())["permissions"]["deny"]
+
+
+def test_project_gets_deny_rules(tmp_path: Path) -> None:
+    proj = core.project_paths(tmp_path / "p")
+    deny = _deny(proj.root)
+    assert all(r.startswith("Read(") for r in deny)
+    for name in (v for k, v in core.PROJECT_SUBDIRS.items() if k != "models"):
+        assert any(name in r for r in deny), name
+    assert any(r.endswith(".lif)") for r in deny) and any(r.endswith(".ome.tif)") for r in deny)
+
+
+def test_existing_settings_kept_and_no_duplicates(tmp_path: Path) -> None:
+    root = tmp_path / "p"
+    (root / ".claude").mkdir(parents=True)
+    existing = {"model": "x", "permissions": {"allow": ["Bash(ls)"], "deny": ["Read(secret)"]}}
+    (root / ".claude" / "settings.json").write_text(json.dumps(existing))
+    core.project_paths(root)
+    first = json.loads((root / ".claude" / "settings.json").read_text())
+    assert first["model"] == "x" and first["permissions"]["allow"] == ["Bash(ls)"]
+    assert first["permissions"]["deny"][0] == "Read(secret)" and len(first["permissions"]["deny"]) > 1
+    core.project_paths(root)
+    assert json.loads((root / ".claude" / "settings.json").read_text()) == first
