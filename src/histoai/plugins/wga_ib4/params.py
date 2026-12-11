@@ -116,6 +116,9 @@ class FusionParams(_Strict):
     nucleus_capillary_match_um: float | None = Field(
         None, gt=0, description="A DAPI nucleus whose centre is within this distance of a kept "
         "capillary centre is an endothelial nucleus (default: capillary radius + 1.5 µm)")
+    capillary_cm_contact_um: float = Field(
+        2.0, ge=0, description="HeartJ: a counted capillary enters the capillary:CM ratio only if its "
+        "edge is within this distance of a shape-filtered cardiomyocyte in the ROI")
 
 
 class DapiParams(_Strict):

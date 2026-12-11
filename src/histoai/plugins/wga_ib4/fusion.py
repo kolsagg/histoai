@@ -68,17 +68,17 @@ def capillaries_in_cm_interior(cm_labels, caps: pd.DataFrame, accepted_ids: np.n
     return np.isin(lab, accepted_ids) & (lab > 0)
 
 
-def capillary_cm_contacts(cm_labels, caps: pd.DataFrame, cell_ids: np.ndarray,  # noqa: ANN001
-                          max_gap_um: float, px: float, tile_px: int = 2048) -> tuple[np.ndarray, np.ndarray]:
-    """(en yakın ``cell_ids`` hücresinin etiketi ya da 0, kenar-kenar boşluk µm) her kapiller için.
+def capillary_cell_contacts(cm_labels, caps: pd.DataFrame, max_gap_um: float, px: float,  # noqa: ANN001
+                            tile_px: int = 2048) -> list[np.ndarray]:
+    """Her kapiller için kenarı ``max_gap_um`` içinde kalan hücre profillerinin etiketleri.
 
-    HeartJ kuralı: kapiller bir hücreye ancak kenarı hücre maskesine en fazla ``max_gap_um``
-    uzaksa aittir. Boşluk = merkezden en yakın hücre pikseline uzaklık - eşdeğer yarıçap
-    (``area_um2``); hücre içinde merkezlenen kapillerde negatif. Bir karo tek seferde okunur."""
+    HeartJ kuralı: kapiller bir hücreye ancak kenar-kenar boşluk en fazla ``max_gap_um`` ise
+    aittir. Boşluk = merkezden hücre pikseline uzaklık - eşdeğer yarıçap (``area_um2``).
+    Bir karo tek seferde okunur; her kapiller için yalnız merkez çevresindeki pencere taranır."""
     n = len(caps)
-    cell, gap = np.zeros(n, np.int64), np.full(n, np.nan)
-    if not n or not len(cell_ids):
-        return cell, gap
+    out = [np.zeros(0, np.int64)] * n
+    if not n:
+        return out
     h, w = cm_labels.shape
     ys, xs = caps["centroid_y_px"].to_numpy(), caps["centroid_x_px"].to_numpy()
     yi, xi = np.clip(np.round(ys).astype(int), 0, h - 1), np.clip(np.round(xs).astype(int), 0, w - 1)
@@ -91,16 +91,16 @@ def capillary_cm_contacts(cm_labels, caps: pd.DataFrame, cell_ids: np.ndarray,  
             continue
         ry0, ry1, rx0, rx1 = tile.read
         lab = np.asarray(cm_labels[ry0:ry1, rx0:rx1])
-        ours = np.isin(lab, cell_ids) & (lab > 0)
-        if not ours.any():
-            continue
-        dist, (iy, ix) = ndi.distance_transform_edt(~ours, return_indices=True)
-        py, pxx = yi[sel] - ry0, xi[sel] - rx0
-        g = dist[py, pxx] * px - r_um[sel]
-        near = g <= max_gap_um
-        gap[sel] = g
-        cell[sel] = np.where(near, lab[iy[py, pxx], ix[py, pxx]], 0)
-    return cell, gap
+        for i in sel:
+            reach = (max_gap_um + r_um[i]) / px  # merkezden piksel cinsinden en uzak temas
+            k = int(math.ceil(reach))
+            y, x = yi[i] - ry0, xi[i] - rx0
+            y0, x0 = max(y - k, 0), max(x - k, 0)
+            win = lab[y0:y + k + 1, x0:x + k + 1]
+            gy, gx = np.ogrid[y0 - y:y0 - y + win.shape[0], x0 - x:x0 - x + win.shape[1]]
+            near = (win > 0) & (gy * gy + gx * gx <= reach * reach + 1e-9)
+            out[i] = np.unique(win[near]).astype(np.int64)
+    return out
 
 
 def match_nuclei_to_capillaries(nuclei: pd.DataFrame, caps: pd.DataFrame, max_dist_um: float,

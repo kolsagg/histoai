@@ -1,26 +1,81 @@
 """Kapiller düzeltmeleri (#14): büyük damar dışlama, 2 µm temas kuralı, şekil filtreli oran paydası,
 bilinen kapiller sayısı. Yalnız kodla üretilen sentetik görüntüler."""
 
+from pathlib import Path
+
+import dask.array as da
 import numpy as np
 import pandas as pd
+import pytest
 
-from histoai.plugins.wga_ib4.fusion import capillary_cm_contacts
+from histoai.fixtures import SectionParams, generate_wga_ib4_section
+from histoai.io.models import ChannelInfo, PixelSize, SeriesInfo
+from histoai.metadata import SampleRecord
+from histoai.plugins.wga_ib4 import WgaIb4Analyzer
+from histoai.plugins.wga_ib4.fusion import capillary_cell_contacts
 
 PX = 0.5
 
 
+def _analyze(image: np.ndarray, out: Path, params: dict | None = None):
+    names = ["WGA", "IB4", "DAPI"][: image.shape[0]]
+    info = SeriesInfo(index=0, name="syn", shape_czyx=(len(names), 1, *image.shape[1:]),
+                      dtype="uint16", pixel_size=PixelSize(x_um=PX, y_um=PX),
+                      channels=[ChannelInfo(index=i, raw_name=n, name=n) for i, n in enumerate(names)],
+                      adapter="test")
+    rec = SampleRecord(animal_id="A", genotype="WT", condition="Chow", organ="heart",
+                       stain="wga_ib4", section_id="S", file="x")
+    return WgaIb4Analyzer(params or {}).analyze(da.from_array(image[:, None], chunks=(1, 1, 128, 128)),
+                                                info, rec, out)
+
+
 def test_capillary_belongs_to_cell_only_within_2_um() -> None:
     lab = np.zeros((200, 220), np.int32)
-    lab[50:150, 50:150] = 5  # kabul edilen hücre, sağ kenar pikseli x=149
-    lab[50:150, 190:220] = 9  # şekil filtresinden geçmemiş hücre
+    lab[50:150, 50:150] = 5  # sağ kenar pikseli x=149
+    lab[50:150, 167:220] = 9  # sol kenar pikseli x=167
     r = 2.5  # µm, kapiller eşdeğer yarıçapı
     caps = pd.DataFrame({
         "label": [1, 2, 3, 4],
-        "centroid_y_px": [100.0, 60.0, 140.0, 100.0],
-        # kenar-kenar boşluk: 1.5 µm, tam 2.0 µm, 2.5 µm; 4. kapiller yalnız 9'a 1 µm uzakta
-        "centroid_x_px": [157.0, 158.0, 159.0, 183.0],
+        "centroid_y_px": [100.0, 60.0, 140.0, 20.0],
+        # 5'e kenar-kenar boşluk 1.5 µm, tam 2.0 µm, 2.5 µm; 9'a 2.5 µm, 2.0 µm, 1.5 µm; 4. hiçbirine yakın değil
+        "centroid_x_px": [157.0, 158.0, 159.0, 100.0],
         "area_um2": [np.pi * r**2] * 4,
     })
-    cell, gap = capillary_cm_contacts(lab, caps, np.array([5]), 2.0, PX, tile_px=64)
-    assert cell.tolist() == [5, 5, 0, 0]
-    np.testing.assert_allclose(gap[:3], [1.5, 2.0, 2.5], atol=1e-6)
+    got = capillary_cell_contacts(lab, caps, 2.0, PX, tile_px=64)
+    assert [sorted(c.tolist()) for c in got] == [[5], [5, 9], [9], []]
+
+
+@pytest.fixture(scope="module")
+def mixed(tmp_path_factory: pytest.TempPathFactory):
+    """Enine + boyuna bölgeli kesit: ROI zarfına şekli bozuk (boyuna) profiller de girer."""
+    s = generate_wga_ib4_section(SectionParams(height_px=640, width_px=640, longitudinal_fraction=0.35, seed=4))
+    return s, _analyze(s.image, tmp_path_factory.mktemp("mixed"))
+
+
+def test_ratio_denominator_counts_only_shape_filtered_cells(mixed) -> None:
+    s, res = mixed
+    cells, summ = res.tables["cells"], res.section_summary
+    assert (cells.in_roi & cells.shape_rejected).sum() >= 5  # sınama anlamlı: ROI'de bozuk profil var
+    assert not (cells.in_ratio & cells.shape_rejected).any()
+    assert summ["n_cm_in_roi"] == int(cells.in_ratio.sum())
+    # yalnız şekil yüzünden atılanlar dışarıda; büyük alanlı (hipertrofik) profiller paydada kalır
+    kept_out = cells.in_roi & ~cells.in_ratio & ~cells.truncated & (cells.area_um2 >= 100.0)
+    assert cells.loc[kept_out, "shape_rejected"].all()
+
+
+def test_ratio_numerator_is_capillary_shares_of_ratio_cells(mixed) -> None:
+    """Kapiller 2 µm içindeki k profile eşit paylaşılır; paya yalnız oran hücrelerine düşen pay girer."""
+    _, res = mixed
+    cells, caps, summ = res.tables["cells"], res.tables["capillaries"], res.section_summary
+    counted = caps[caps.counted]
+    assert (counted.ratio_share.between(0, 1)).all()
+    assert (counted.loc[counted.n_cm_contacts == 0, "ratio_share"] == 0).all()
+    assert (caps.loc[~caps.counted, "ratio_share"] == 0).all()
+    # her kapiller toplamda en fazla 1 sayılır: hücre payları kapiller paylarına eşit
+    assert cells.loc[cells.in_ratio, "capillary_share"].sum() == pytest.approx(counted.ratio_share.sum())
+    assert not cells.loc[~cells.in_ratio, "capillary_share"].any()
+    # bozuk profillerin bitişiğindeki kapillerlerin bir kısmı paya girmez (tam pay < 1)
+    assert (counted.ratio_share < 1).sum() >= 5
+    assert summ["capillaries_on_ratio_cm"] == pytest.approx(counted.ratio_share.sum())
+    assert summ["capillary_to_cm_ratio"] == pytest.approx(summ["capillaries_on_ratio_cm"] / summ["n_cm_in_roi"])
+    assert summ["capillary_density_per_mm2"] == pytest.approx(summ["n_capillaries_in_roi"] / summ["roi_area_mm2"])
