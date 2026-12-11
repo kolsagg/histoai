@@ -554,5 +554,54 @@ def ui(
     raise typer.Exit(subprocess.call(ui_command(port, browser, theme)))
 
 
+# --------------------------------------------------------------------------- eval
+eval_app = typer.Typer(no_args_is_help=True, help="Compare the program with the researcher's manual measurements.")
+app.add_typer(eval_app, name="eval")
+ProjectArg = Annotated[Path, typer.Argument(help="Project folder")]
+
+
+@eval_app.command("template")
+def eval_template(path: ProjectArg = Path("."), json_out: JsonOpt = False) -> None:
+    """Empty manual measurement table (05_manual/manual_measurements.csv: hayvan, kesit, ölçüm, değer,
+    tekrar) and its column map (05_manual/columns.yaml). Existing files are never overwritten."""
+    from histoai.agent import run_json
+    from histoai.eval.project import write_template
+
+    if json_out:
+        run_json("eval template", lambda: write_template(path))
+    out = write_template(path)
+    for p in out["written"]:
+        typer.echo(f"wrote {p}")
+    if not out["written"]:
+        typer.echo("Template files already exist; nothing written.")
+
+
+@eval_app.command("compare")
+def eval_compare(
+    path: ProjectArg = Path("."),
+    manual: Annotated[Path | None, typer.Option(help="Manual table (default: 05_manual/manual_measurements.csv)")] = None,
+    column_map: Annotated[Path | None, typer.Option("--map", help="Column map (default: 05_manual/columns.yaml)")] = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Program vs manual per measurement: bias, 95% limits of agreement (Bland-Altman), Lin CCC, percent
+    error, n. Full per-section tables go to 05_manual/compare_sections.csv and compare_metrics.csv."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.project import compare_project
+
+    if json_out:
+        run_json("eval compare", lambda: compare_project(path, manual, column_map))
+    try:
+        out = compare_project(path, manual, column_map)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for r in out["measurements"]:
+        f = {k: "n/a" if v is None else f"{v:.4g}" for k, v in r.items() if isinstance(v, float | None)}
+        typer.echo(f"{r['measurement']}: n={r['n_sections']} sections / {r['n_animals']} animals  bias={f['bias']}  "
+                   f"LoA=[{f['loa_low']}, {f['loa_high']}]  CCC={f['ccc']}  r={f['pearson_r']}  "
+                   f"error={f['percent_error']}%  ({r['direction']})")
+    typer.echo(f"{out['manual_rows_unused']} manual rows unmatched; tables: {', '.join(map(str, out['tables']))}")
+
+
 if __name__ == "__main__":
     app()

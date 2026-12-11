@@ -597,7 +597,7 @@ class ProjectPaths:
         return self.root / ".histoai"
 
     def ensure(self) -> ProjectPaths:
-        for d in (self.analysis, self.crops_root, self.models, self.results, self.internal):
+        for d in (*(self.root / v for v in PROJECT_SUBDIRS.values()), self.internal):
             d.mkdir(parents=True, exist_ok=True)
         write_deny_rules(self.root, (v for k, v in PROJECT_SUBDIRS.items() if k != "models"))
         return self

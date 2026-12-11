@@ -16,6 +16,8 @@ import math
 import re
 from typing import Any
 
+from histoai.eval.tables import MANUAL_COLUMNS, MEASUREMENTS
+
 log = logging.getLogger("histoai.agent")
 
 RUN_ID = re.compile(r"analyze_run_\d{8}T\d{6}Z")
@@ -33,6 +35,23 @@ VIEWS: dict[str, dict[str, Any]] = {
         "duration_s": float,
         "failed_section": SECTION_CODE,
     }]},
+    "eval template": {
+        "columns": [frozenset(MANUAL_COLUMNS)],
+        "measurements": [frozenset(MEASUREMENTS)],
+        "files_written": int,
+    },
+    # yalnız ölçüm başına toplamlar; sapma ve uyum aralığı ölçüm biriminde olduğu için yerel dosyada kalır
+    "eval compare": {
+        "measurements": [{
+            "measurement": frozenset(MEASUREMENTS),
+            "n_sections": int,
+            "n_animals": int,
+            "percent_error": float,
+            "ccc": float,
+            "direction": frozenset({"over", "under", "none"}),
+        }],
+        "manual_rows_unused": int,
+    },
 }
 
 
