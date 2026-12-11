@@ -19,6 +19,16 @@ from histoai.hitl.registry import ModelRegistry, ModelVersion
 from histoai.plugins import get_plugin
 
 
+def _default_learning_rate() -> float:
+    """Cellpose 4 (cpsam, AdamW) icin 1e-5, cellpose 3 (SGD) veya kurulu degilse 0.1."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return 1e-5 if int(version("cellpose").split(".")[0]) >= 4 else 0.1
+    except PackageNotFoundError:
+        return 0.1
+
+
 class TrainConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -27,7 +37,8 @@ class TrainConfig(BaseModel):
     channel: str = Field("WGA", description="Image channel the model sees")
     base_model: str = Field("cyto3", description="Built-in, registry reference or weights file to start from")
     epochs: int = Field(100, ge=1)
-    learning_rate: float = Field(0.1, gt=0, description="Cellpose 3 default 0.1 (SGD); use ~1e-5 for cellpose 4")
+    learning_rate: float = Field(default_factory=_default_learning_rate, gt=0,
+                             description="Default follows installed cellpose: 0.1 (v3, SGD), 1e-5 (v4, AdamW)")
     weight_decay: float = Field(1e-4, ge=0)
     batch_size: int = Field(8, ge=1)
     min_train_masks: int = Field(5, ge=0)

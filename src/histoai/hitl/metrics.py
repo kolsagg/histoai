@@ -7,11 +7,12 @@ from typing import Any
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
+from skimage.segmentation import relabel_sequential
 
 
 def iou_matrix(gt: np.ndarray, pred: np.ndarray) -> np.ndarray:
-    """(n_gt, n_pred) IoU of every label pair (labels 1..n, sequential)."""
-    g, p = gt.ravel().astype(np.int64), pred.ravel().astype(np.int64)
+    """(n_gt, n_pred) IoU of every label pair; labels are relabelled sequentially first."""
+    g, p = (relabel_sequential(x.astype(np.int64))[0].ravel() for x in (gt, pred))
     ng, npred = int(g.max()), int(p.max())
     inter = coo_matrix((np.ones_like(g), (g, p)), shape=(ng + 1, npred + 1)).toarray()[1:, 1:]
     ag = np.bincount(g, minlength=ng + 1)[1:]
@@ -28,6 +29,7 @@ def match_instances(gt: np.ndarray, pred: np.ndarray, threshold: float = 0.5) ->
     CSA error: relative difference of mean object area (pred vs gt, all objects) and the mean
     per-object relative area error over matches.
     """
+    gt, pred = (relabel_sequential(x.astype(np.int64))[0] for x in (gt, pred))
     iou = iou_matrix(gt, pred)
     ng, npred = iou.shape
     if ng and npred:
