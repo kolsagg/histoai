@@ -1,6 +1,6 @@
 # Kapiller eşikleri: 2 µm temas, 14 µm damar sınırı, doku maskesi
 
-Durum: proposed
+Durum: accepted (2026-12-11, araştırmacı onayı)
 
 `src/histoai/plugins/wga_ib4/params.py` içinde:
 - `capillary_cm_contact_um` = 2.0: sayılan bir kapiller, kenarı şekil süzgecinden geçmiş bir kardiyomiyosite en çok 2 µm yakınsa kapiller:CM oranına girer (kenar-kenar temas, HeartJ kuralı).
