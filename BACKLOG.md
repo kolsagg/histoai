@@ -13,6 +13,6 @@ Format:
 - Where: reports/2026-12-11-histoai-inceleme.md
 
 ## 2026-12-11 Spec #1 uygulaması
-- Done: Spec #1 uygulaması spec-1-entegrasyon dalında tamam; main'e birleşme araştırmacının onayını bekliyor (Q7, D1).
-- Remaining: araştırmacının onayı ve gerçek görüntüde deneme (eski bir projeyi yeniden analiz edip karşılaştırma); kararlar docs/adr/ altında proposed: 0001-kapi-yalniz-anlamli-kotulesmede-reddeder.md, 0002-kabuk-erisimli-ajan-kalan-riski-kabul.md, 0003-kapiller-esikleri-ve-doku-maskesi.md, 0004-varsayilan-segmentasyon-klasik-kalir.md. Karışık harfli uzantılar (.Tif) deny kapsamında değil.
-- Where: dal spec-1-entegrasyon
+- Done: Spec #1 araştırmacı onayıyla yerel main'e birleşti (f2cc0a5); push yapılmadı.
+- Remaining: gerçek görüntüde deneme (eski bir projeyi yeniden analiz edip karşılaştırma); docs/adr/0001-0004 proposed, Emre accepted yapacak; push ve #1 kapatma bekliyor. Karışık harfli uzantılar (.Tif) deny kapsamında değil.
+- Where: yerel main
