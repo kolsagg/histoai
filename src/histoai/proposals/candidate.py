@@ -94,17 +94,18 @@ def _pin_models(project: Path, changes: dict[str, dict[str, Any]]) -> dict[str, 
 
 def _advance_models(project: Path, changes: dict[str, dict[str, Any]]) -> None:
     """Kapıdan geçen farktaki (sabitlenmiş) kayıtlı model sürümünü ``best`` yapar (yalnız bu yol ilerletir)."""
+    from histoai.eval.gate import PASSED
     from histoai.hitl.registry import is_registry_ref
 
     reg = _registry(project)
     for change in changes.values():
         if isinstance(change["new"], str) and is_registry_ref(change["new"]):
-            reg.advance_best(change["new"], "geçti")
+            reg.advance_best(change["new"], PASSED)
 
 
 def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitCode]:
     """Onaylı öneriyi aday olarak koşturur ve kapıya sokar. Dönen özet yalnız karar ve toplam puanlar."""
-    from histoai.eval.gate import gate_exit_code, gate_project
+    from histoai.eval.gate import INSUFFICIENT, PASSED, gate_exit_code, gate_project
     from histoai.eval.split import load_split
     from histoai.ui.core import ProjectPaths, merge
 
@@ -116,7 +117,7 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
         raise AgentError("proposal_not_found")
     body = load_defaults(project)
     # veri yetmiyor bir karar değil: yalnız geçti/kaldı kaydı yeniden koşturmayı (gürültüde şans aramayı) kapatır
-    if prop["status"] != APPROVED or any(e.get("proposal_id") == proposal_id and e.get("decision") != "veri yetmiyor"
+    if prop["status"] != APPROVED or any(e.get("proposal_id") == proposal_id and e.get("decision") != INSUFFICIENT
                                          for e in body["log"]):
         raise AgentError("proposal_not_approved")
     if not approval_verified(prop):
@@ -135,7 +136,7 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
     cand = run_analysis(project, stain, work / "candidate", _nested(changes), test)
     gate = gate_project(project, cand, current, record=True)  # eski onaylı setlere yalnız bu yol ekler
     view = agent_view("proposal-run", gate)  # kayda da yalnız ajana gidebilecek toplamlar girer
-    passed = gate["decision"] == "geçti"
+    passed = gate["decision"] == PASSED
     entry = {"proposal_id": proposal_id, "stain": stain, "at": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
              "decision": gate["decision"], "applied": passed, "changes": changes,
              "approved_by": prop["decision"].get("by"), "approved_at": prop["decision"].get("at"),
@@ -144,7 +145,7 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
     if passed:
         stains = {**stains, stain: merge(stains.get(stain, {}), _nested(changes))}
     save_defaults(project, {"stains": stains, "log": [*body["log"], entry]})
-    status = GATE_PASSED if passed else APPROVED if gate["decision"] == "veri yetmiyor" else GATE_FAILED
+    status = GATE_PASSED if passed else APPROVED if gate["decision"] == INSUFFICIENT else GATE_FAILED
     _write(project, {**prop, "status": status,
                      "last_gate": {k: entry[k] for k in ("decision", "at")} | {"reasons": entry["reasons"]}})
     if passed:

@@ -36,8 +36,11 @@ def split_project(root: Path, manual: Path | None = None, column_map: Path | Non
     _, manual_dir = _project(root)
     animals = sorted(set(read_manual(root, manual, column_map)["animal_id"]))
     path = manual_dir / SPLIT_NAME
-    if path.is_file():
-        split = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        split = load_split(root)
+    except AgentError:  # ayrım henüz yok
+        split = None
+    if split is not None:
         new = [a for a in animals if a not in {*split["tune"], *split["test"]}]
         test = [a for a in new if _hash_test(a, split["seed"], split["test_fraction"])]
         split = {**split, "test": sorted([*split["test"], *test]),
@@ -58,8 +61,19 @@ def split_project(root: Path, manual: Path | None = None, column_map: Path | Non
             "seed": split["seed"]}
 
 
+def excluded_animals(root: Path, animals: set[str]) -> set[str]:
+    """Ayarlamadan çıkarılacak hayvanlar: kayıtlı test hayvanları ve ayrıma henüz eklenmemiş olup ayrımın kendi
+    özetiyle test'e düşecekler. Ayrım yoksa boş küme."""
+    try:
+        split = load_split(root)
+    except AgentError:
+        return set()
+    known = {*split["tune"], *split["test"]}
+    return set(split["test"]) | {a for a in animals - known if _hash_test(a, split["seed"], split["test_fraction"])}
+
+
 def load_split(root: Path) -> dict[str, Any]:
-    """Kayıtlı ayrım; yoksa ``split_not_found``."""
+    """Kayıtlı ayrım; yoksa ``split_not_found``. Ayrım dosyasının tek okuyucusu."""
     _, manual_dir = _project(root)
     path = manual_dir / SPLIT_NAME
     if not path.is_file():

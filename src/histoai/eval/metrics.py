@@ -18,6 +18,11 @@ COLUMNS = ["measurement", "n_sections", "n_animals", "bias", "loa_low", "loa_hig
            "percent_error", "direction"]
 
 
+def direction(bias: float) -> str:
+    """Sapmanın yönü: ``over`` (program fazla ölçüyor), ``under`` ya da ``none``."""
+    return "over" if bias > 0 else "under" if bias < 0 else "none"
+
+
 def _one(g: pd.DataFrame) -> dict:
     x, y = g["manual"].to_numpy(float), g["program"].to_numpy(float)
     d = y - x
@@ -32,7 +37,7 @@ def _one(g: pd.DataFrame) -> dict:
     pct = float(np.mean(np.abs(d[nz]) / np.abs(x[nz])) * 100) if nz.any() else np.nan
     return {"n_sections": n, "n_animals": int(g["animal_id"].nunique()), "bias": bias,
             "loa_low": bias - 1.96 * sd, "loa_high": bias + 1.96 * sd, "ccc": ccc, "pearson_r": r,
-            "percent_error": pct, "direction": "over" if bias > 0 else "under" if bias < 0 else "none"}
+            "percent_error": pct, "direction": direction(bias)}
 
 
 def agreement(paired: pd.DataFrame) -> pd.DataFrame:

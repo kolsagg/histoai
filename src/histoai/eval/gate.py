@@ -36,10 +36,12 @@ import numpy as np
 import pandas as pd
 
 from histoai.agent.contract import AgentError, ExitCode
+from histoai.eval.metrics import direction
 from histoai.eval.project import _project, read_manual
 from histoai.eval.split import load_split
 from histoai.eval.tables import KEY, load_program, pair
 
+PASSED, FAILED, INSUFFICIENT = "geçti", "kaldı", "veri yetmiyor"  # kapı kararları (tek tanım)
 MIN_ANIMALS = 6  # en az 6 test hayvanı: 6/6 aynı yön, işaret testinde iki yönlü p = 0.03
 N_BOOT = 10_000
 ALPHA = 0.05
@@ -91,7 +93,7 @@ def _compare(both: pd.DataFrame, alpha: float) -> list[dict[str, Any]]:
         n = len(per_animal)
         bias = float(g["bias_cand"].mean())
         row: dict[str, Any] = {"measurement": m, "n_animals": n, "n_sections": len(g),
-                               "direction": "over" if bias > 0 else "under" if bias < 0 else "none"}
+                               "direction": direction(bias)}
         if n < MIN_ANIMALS:  # az hayvanda toplam, tek hayvanın değerine yaklaşır: yazılmaz
             out.append(row | {"change": "too_few_animals", "more_test_animals": MIN_ANIMALS - n})
             continue
@@ -150,15 +152,15 @@ def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None
     reasons = [code for code, hit in (("worse_measurement", "worse" in changes), ("worse_old_set", worse > 0),
                                       ("missing_sections", missing > 0)) if hit]
     if reasons:
-        decision = "kaldı"
+        decision = FAILED
     elif "too_few_animals" in changes or "better" not in changes:
-        decision = "veri yetmiyor"
+        decision = INSUFFICIENT
         reasons = ["too_few_animals" if "too_few_animals" in changes else "ci_covers_zero"]
     else:
-        decision, reasons = "geçti", ["improved"]
+        decision, reasons = PASSED, ["improved"]
 
     more = None
-    if decision == "veri yetmiyor":
+    if decision == INSUFFICIENT:
         needs = [r["more_test_animals"] for r in rows if r.get("more_test_animals") is not None]
         if needs:  # az hayvan: en eksik ölçüm; aralık sıfırı kapsıyor: en yakın iyileşme
             more = max(needs) if "too_few_animals" in changes else min(needs)
@@ -166,7 +168,7 @@ def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None
     # yeni hayvanlar TEST_FRACTION payıyla teste düşer: ölçülecek hayvan = gereken test hayvanı / pay
     more_animals = None if more is None else math.ceil(more / split["test_fraction"])
 
-    if decision == "geçti" and record:
+    if decision == PASSED and record:
         sections = sorted(map(list, set(zip(both["animal_id"], both["section_id"], strict=True))))
         if all(s["sections"] != sections for s in sets):
             sets_path.write_text(json.dumps({"sets": [*sets, {"created": datetime.now(UTC).isoformat(),
@@ -186,4 +188,4 @@ def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None
 
 def gate_exit_code(summary: dict[str, Any]) -> ExitCode:
     """Yalnız ``geçti`` 0 verir; ``kaldı`` ve ``veri yetmiyor`` 4 (değişiklik kalıcı olmaz)."""
-    return ExitCode.OK if summary["decision"] == "geçti" else ExitCode.GATE_FAILED
+    return ExitCode.OK if summary["decision"] == PASSED else ExitCode.GATE_FAILED
