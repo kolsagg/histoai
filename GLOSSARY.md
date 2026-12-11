@@ -84,3 +84,15 @@ _Avoid_: tolerans (tek başına)
 **Eski onaylı set**:
 Daha önce kapıdan geçmiş bir değişikliğin sınandığı test kesitleri (`05_manual/gate_sets.json`). Sonraki adaylar bu setlerin hiçbirinde kötüleşemez: bir yer düzelirken başka bir yer bozulmasın.
 _Avoid_: referans set, regresyon seti
+
+**Proje varsayılan ayarı**:
+Bir projede analizin kullandığı ayar: eklentinin kendi varsayılanı, üstüne kapıdan geçmiş önerilerin farkı (`.histoai/defaults.json`). Elle verilen ayar dosyası bunun da üstüne yazar. Değişiklikleri öneri kimliği ve kapı sonucuyla kayıtlıdır.
+_Avoid_: varsayılan ayar (tek başına; eklenti varsayılanıyla karışır)
+
+**Aday koşu**:
+Onaylı bir önerinin, test hayvanlarında şu anki proje varsayılanıyla yan yana koşturulması; iki sonuç eval kapısında yarışır. Geçerse öneri proje varsayılanı olur, kalırsa eski ayar aynen kalır ve öneri "kapıda kaldı" olur.
+_Avoid_: deneme koşusu
+
+**Onay imzası**:
+UI'da verilen onay/ret kararının, proje klasörü dışında duran gizli bir anahtarla mühürlenmesi (HMAC). Öneri dosyası sonradan elle değişir ya da onay uydurulursa mühür tutmaz ve öneri koşturulmaz.
+_Avoid_: onay bayrağı

@@ -1,4 +1,4 @@
-"""Proje klasorune Claude Code okuma yasagi (.claude/settings.json permissions.deny) yazar."""
+"""Proje klasorune Claude Code okuma/yazma yasagi (.claude/settings.json permissions.deny) yazar."""
 
 from __future__ import annotations
 
@@ -15,7 +15,23 @@ def deny_rules(folders: Iterable[str]) -> list[str]:
     rules += ["Read(//**/*.zarr)", "Read(//**/*.zarr/**)"]
     # "/klasor/**" ayar dosyasinin bulundugu proje kokune gore cozulur
     rules += [f"Read(/{f}/**)" for f in folders]
+    # Öneri onayı ve proje varsayılanı (.histoai/) ile bu izin dosyası ajanın dosya araçlarıyla yazılamaz;
+    # onay imza anahtarı (~/.histoai/, proposals/approval.py ile aynı) okunamaz/yazılamaz; aday koşular
+    # kesit bazında sonuç tutar. shortcut: kabuk/Python çalıştıran ajanı durdurmaz, gerekirse ayrı OS kullanıcısı
+    rules += ["Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(/.histoai/candidates/**)",
+              "Read(~/.histoai/**)", "Edit(~/.histoai/**)"]
+    from histoai.proposals.approval import key_path
+
+    key_dir = key_path().parent.resolve()
+    if key_dir != Path("~/.histoai").expanduser().resolve():  # HISTOAI_APPROVAL_KEY anahtarı taşıdıysa
+        rules += [f"{t}(/{_rule_path(key_dir)}/**)" for t in ("Read", "Edit")]
     return rules
+
+
+def _rule_path(p: Path) -> str:
+    """Mutlak yol, Claude Code izin biçiminde: Windows ``C:/x`` -> ``/c/x``."""
+    s = p.as_posix()
+    return f"/{s[0].lower()}{s[2:]}" if s[1:2] == ":" else s
 
 
 def write_deny_rules(root: Path, folders: Iterable[str]) -> None:
