@@ -42,6 +42,17 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
                    "Ask the researcher to check 01_analysis/agent.log or rerun the command without --json locally."),
     "bad_args": (ExitCode.BAD_ARGS, "Invalid command-line arguments.",
                  "Run `histoai <command> --help` to see the valid arguments and options."),
+    "manual_not_found": (ExitCode.NOT_FOUND, "No manual measurement table (or the given column map) found.",
+                         "Run `histoai eval template` and ask the researcher to fill "
+                         "05_manual/manual_measurements.csv, or pass --manual / --map."),
+    "manual_bad_format": (ExitCode.BAD_ARGS, "The manual measurement table or its column map could not be read "
+                          "(missing columns, unreadable map or non-numeric values).",
+                          "Ask the researcher to map their column headers in 05_manual/columns.yaml "
+                          "and check the value column."),
+    "eval_no_match": (ExitCode.NOT_FOUND, "No manual measurement matched a program section "
+                      "(animal, section, measurement).",
+                      "Ask the researcher to check that animal and section ids match the sample sheet and that "
+                      "measurement names are mapped in 05_manual/columns.yaml."),
     "invalid_proposal": (ExitCode.BAD_ARGS, "Invalid proposal (unknown stain, unknown setting key, invalid value, "
                          "empty diff or text too long).",
                          "Use dotted keys of the stain's parameter model and values it accepts; texts up to 1000 characters."),
