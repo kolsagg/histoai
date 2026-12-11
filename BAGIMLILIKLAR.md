@@ -19,3 +19,6 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 - Öneri kimliği ve durum kalıbı (src/histoai/agent/view.py `PROPOSAL_ID`, `PROPOSAL_STATUS`) -> öneri deposu (src/histoai/proposals/store.py `ID_RE`, `STATUSES`)
   kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_proposals.py -k "propose_json or proposals_json"
   bozuksa: iki tarafı eşitle; kalıp uymazsa alan ajan çıktısından sessizce düşer
+- Eval ölçüm -> program sütunu eşlemesi (src/histoai/eval/tables.py `PROGRAM_COLUMNS`) -> eklentilerin kesit tablosu sütun adları (`plugins/*` `key_metrics` / `ratio_metrics`); bir sütun yeniden adlandırılırsa o ölçüm `eval compare`de sessizce eşleşmez
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -c "from histoai.eval.tables import PROGRAM_COLUMNS as P; from histoai.plugins import available_plugins as a; cols={c for p in a().values() for c in (*p.key_metrics, *p.ratio_metrics)}; bad=set(P.values())-cols; print(bad or 'ok'); raise SystemExit(bool(bad))"
+  bozuksa: PROGRAM_COLUMNS değerini eklentinin yeni sütun adına çek; eklentiyi eval için geri adlandırma

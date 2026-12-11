@@ -48,3 +48,15 @@ _Avoid_: altın standart, etiket
 **Anonim kesit kodu (`kesit-NN`)**:
 Ajana bir kesitten söz edilmesi gerektiğinde gerçek ad yerine giden kod; NN, kesitin o koşudaki sırasıdır (1'den başlar). Kodun gerçek kesitle eşleşmesi yalnız yerelde, arayüzde görülür.
 _Avoid_: kesit adı, numune kodu
+
+**Bland-Altman (sapma)**:
+Programın ölçümüyle elle ölçüm arasındaki farkların ortalaması (program eksi elle). Pozitifse program fazla, negatifse az ölçüyor. Yöntem: Bland & Altman 1986.
+_Avoid_: hata (tek başına), ofset
+
+**Uyum aralığı (limits of agreement)**:
+Kesitlerin %95'inde program ile elle ölçüm arasındaki farkın düşmesi beklenen aralık: sapma ± 1,96 × farkların standart sapması. Dar aralık, tek tek kesitlerde de uyum demektir.
+_Avoid_: güven aralığı (o ortalamanın belirsizliğidir)
+
+**CCC (Lin uyum korelasyon katsayısı)**:
+İki ölçümün aynı değeri verip vermediğini 0 ile 1 arasında ölçer (1 = birebir aynı). Korelasyondan farkı: sabit %30 fazla ölçen bir araç yüksek korelasyon alır ama CCC'si düşük kalır. Yöntem: Lin 1989.
+_Avoid_: korelasyon (r), uyum yüzdesi

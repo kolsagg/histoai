@@ -56,6 +56,29 @@ Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `ke
 
 `summary.runs[]` (en yenisi önce): `run_id`, `state` (`running` / `done` / `failed` / `unknown`), `stain`, `sections_done`, `sections_total`, `sections_failed` (yalnız `done` iken; koşu kaydındaki hatalı kesit sayısı, adları ve hata metinleri gitmez), `duration_s`, `failed_section` (yalnız `failed` iken, `kesit-NN`). `unknown`: canlı önizleme kapalıyken kayıt yok (koşu sürüyor ya da yarıda kesildi).
 
+### `histoai eval template [YOL] --json`
+
+Proje klasöründe (varsayılan: bulunulan klasör) `05_manual/` oluşturur ve içine boş elle ölçüm tablosu `manual_measurements.csv` (`hayvan, kesit, ölçüm, değer, tekrar`; UTF-8 BOM, Excel uyumlu) ile sütun eşleme dosyası `columns.yaml` yazar. Var olan dosyanın üstüne yazmaz.
+
+`summary`: `columns` (şablon sütunları), `measurements` (ölçüm adları: `csa`, `capillary_density`, `capillary_to_cm_ratio`, `interstitial_fibrosis`, `adipocyte_area`), `files_written` (0, 1 ya da 2).
+
+**Eşleme dosyası** (Q13: araştırmacının gerçek başlıkları henüz bilinmiyor). `columns`: histoai sütun adı -> araştırmacının başlığı; `measurements`: araştırmacının ölçüm adı -> histoai ölçüm adı. Eksik anahtar varsayılan adı kullanır. Ayırıcı (`,` / `;`) kendiliğinden tanınır, ondalık virgül kabul edilir; boş değerli satır atlanır, tekrar ölçümler kesit başına ortalanır. Yalnız uzun biçim okunur.
+
+```yaml
+columns: {hayvan: Mouse, kesit: Slide, ölçüm: Parameter, değer: Value}
+measurements: {"CSA (um2)": csa, "Cap density": capillary_density}
+```
+
+### `histoai eval compare [YOL] [--manual CSV] [--map YAML] --json`
+
+Programın kesit tablosunu (`YOL` ve iki alt düzeyindeki `sections.csv`; aynı kesit birden çok koşudaysa en son koşu) elle ölçümle `(hayvan, kesit, ölçüm)` üzerinden eşleştirir. Varsayılanlar: `05_manual/manual_measurements.csv`, `05_manual/columns.yaml` (yoksa belgelenen başlıklar). Fark yönü `program - elle`.
+
+Ölçüm başına hesap (`src/histoai/eval/metrics.py`): sapma ve %95 uyum aralığı (Bland-Altman, sapma -+ 1.96 SD), Lin CCC, Pearson r, yüzde hata (ortalama |fark| / |elle|; elle değeri 0 olan kesit atlanır), n. Bu tam sonuç ve kesit bazında eşleşmiş tablo yalnız yerele yazılır: `05_manual/compare_metrics.csv`, `05_manual/compare_sections.csv`.
+
+`summary.measurements[]` (ajana yalnız bunlar gider): `measurement`, `n_sections`, `n_animals`, `percent_error`, `ccc` (tek kesitte `null`), `direction` (`over` / `under` / `none`, program fazla mı az mı ölçüyor). `summary.manual_rows_unused`: eşleşmeyen ya da eşlenmemiş ölçüm adlı elle ölçüm satırı sayısı. Sapma ve uyum aralığı ölçüm biriminde olduğu için ajana gitmez.
+
+Hatalar: koşu yoksa `not_found` (3), elle ölçüm tablosu ya da verilen eşleme dosyası yoksa `manual_not_found` (3), sütun eksik / eşleme okunamıyor / sayı olmayan değer `manual_bad_format` (2), hiçbir satır eşleşmiyorsa `eval_no_match` (3).
+
 ### `histoai propose --set KEY=VALUE ... --rationale METIN [--expected METIN] [--stain wga_ib4] [--path PROJE] --json`
 
 Ayar önerisi yazar: `<proje>/.histoai/proposals/<id>.json` (id, created, stain, diff `{anahtar: {old, new}}`, rationale, expected_effect, status `bekliyor`, decision). Ayarlara dokunmaz. `KEY` boyanın parametre modelindeki noktalı anahtardır (`segmentation.threshold_scale`), `VALUE` JSON. Bilinmeyen boya/anahtar, geçersiz değer, boş fark ya da 1000 karakterden uzun metin: `invalid_proposal` (2). Başarıda çıkış kodu **5** (onay bekliyor), `ok: true`. `summary`: `proposal_id`, `status`, `changed_keys` (değerler gitmez).
