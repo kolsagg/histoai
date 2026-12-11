@@ -26,48 +26,59 @@ class FakeSmartRoi:
         self.verdicts = verdicts
         self.events: list[str] = []
         self.extract_tile_features = smart_roi.extract_tile_features
-        fake = self
 
-        class Referee:
-            def __init__(self, model: str | None = None, base_url: str = "") -> None:
-                self.model = model
-
-            def unload(self) -> None:
-                fake.events.append("unload")
-
-        self.OllamaVisionReferee = Referee
-
-    def score_candidate_tiles(self, tiles, memory_dir, use_ollama=True, ollama_model=None):  # noqa: ANN001, ANN201
+    def score_candidate_tiles(self, tiles, memory_dir, min_labels=20):  # noqa: ANN001, ANN201
         self.events.append(f"score:{len(tiles)}")
         out = []
         for tid, rgb in tiles:
             assert rgb.dtype == np.uint8 and rgb.shape[-1] == 3
             v = self.verdicts.get(int(tid.rsplit("g", 1)[1]), "keep")
-            qv = {"is_valid_transverse_roi": v == "keep", "confidence": 0.9, "transverse_myocyte_pct": 10,
-                  "artifacts": ["longitudinal fibers"] if v == "reject" else [], "reason": v}
             score = {"keep": 0.9, "reject": 0.1, "uncertain": 0.5}[v]
             out.append({"tile_id": tid, "final_score": score, "memory_score": score, "accepted": score >= 0.55,
-                        "uncertain_for_review": v == "uncertain", "features": smart_roi.extract_tile_features(rgb),
-                        "qwen_verdict": qv})
+                        "uncertain_for_review": v == "uncertain", "method": "rules",
+                        # reddedilen karo taninan bir artefakt (kat) tasir, yoksa kapi "belirsiz" sayar
+                        "features": {**smart_roi.extract_tile_features(rgb),
+                                     **({"fold_artifact_score": 3.0} if v == "reject" else {})}})
         return out
 
 
 @pytest.fixture
 def gate_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HISTOAI_SMART_ROI", raising=False)
-    monkeypatch.delenv("HISTOAI_NO_OLLAMA", raising=False)  # fakes only: no network
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, fake: FakeSmartRoi) -> None:
-    for name in ("score_candidate_tiles", "OllamaVisionReferee"):
-        monkeypatch.setattr(smart_roi, name, getattr(fake, name))
+    monkeypatch.setattr(smart_roi, "score_candidate_tiles", fake.score_candidate_tiles)
+
+
+def _tile(kind: str, seed: int) -> np.ndarray:
+    """Synthetic 128 px tile: 'good' = membrane lattice with cell interiors, 'bad' = parallel stripes."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[:128, :128]
+    if kind == "good":
+        step = int(rng.integers(14, 20))
+        wga = 40 + 180 * (((xx + int(rng.integers(0, step))) % step < 2) | ((yy + int(rng.integers(0, step))) % step < 2))
+    else:
+        wga = 130 + 100 * np.sin(2 * np.pi * (xx * 0.95 + yy * 0.25) / float(rng.integers(10, 16)))
+    rgb = np.zeros((128, 128, 3), np.float32)
+    rgb[..., 0] = wga + rng.normal(0, 8, wga.shape)
+    rgb[..., 1] = rng.random(wga.shape) > 0.93
+    rgb[..., 1] *= 200
+    rgb[..., 2] = 60 * (rng.random(wga.shape) > 0.9)
+    return np.clip(rgb, 0, 255).astype(np.uint8)
+
+
+def _teach(memory_dir: Path, n_per_class: int) -> None:
+    mem = smart_roi.ROIMemory(memory_dir)
+    for i in range(n_per_class):
+        for kind in ("good", "bad"):
+            mem.add_feedback(f"{kind}{i}", "A/S", kind == "good", "synthetic", _tile(kind, i))
 
 
 def test_classify_rejection() -> None:
-    assert classify_rejection({"qwen_verdict": {"artifacts": ["Tissue fold"], "reason": ""}}) == "fold"
-    assert classify_rejection({"qwen_verdict": {"artifacts": [], "reason": "papillary muscle"}}) == "papillary"
-    assert classify_rejection({"qwen_verdict": {"error": "x"}, "features": {"wga_coherence": 0.7}}) == "low_score"
-    assert classify_rejection({"qwen_verdict": None, "features": {"tissue_fraction": 0.1}}) == "lumen"
+    assert classify_rejection({"features": {"fold_artifact_score": 3.0}}) == "fold"
+    assert classify_rejection({"features": {"wga_coherence": 0.7}}) == "low_score"
+    assert classify_rejection({"features": {"tissue_fraction": 0.1}}) == "lumen"
 
 
 def test_crops_root_for_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,8 +108,8 @@ def test_gate_rejects_and_skips_before_segmentation(tmp_path: Path, monkeypatch:
     r = WgaIb4Analyzer(GATE).analyze(img, info, rec, out)
     base = WgaIb4Analyzer({**GATE, "use_smart_roi": False}).analyze(img, info, rec, tmp_path / "off")
     ss, s0 = r.section_summary, base.section_summary
-    # Ollama unloaded before any segmentation model exists
-    assert fake.events[:2] == ["score:4", "unload"] and order and order[0] == "segmenter"
+    # kapi, segmentasyon modelinden once calisir
+    assert fake.events == ["score:4"] and order and order[0] == "segmenter"
     assert ss["smart_roi_status"] == "ok" and ss["smart_roi_n_rejected"] == 1 and ss["smart_roi_n_uncertain"] == 1
     assert ss["smart_roi_rejected_area_mm2"] == pytest.approx(256 * 256 * 0.25 / 1e6)
     cells = r.tables["cells"]
@@ -117,7 +128,7 @@ def test_gate_rejects_and_skips_before_segmentation(tmp_path: Path, monkeypatch:
     assert s0["smart_roi_status"] == "off"
 
 
-def test_safety_valve_and_unload_on_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate_on: None) -> None:
+def test_safety_valve_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate_on: None) -> None:
     _, img, _, _ = _section(SectionParams(height_px=512, width_px=512, seed=5))
     p = SmartRoiParams(gate_tile_um=128.0, thumb_px=128, min_tissue_frac=0.0)
     ch = {"WGA": 0, "IB4": 1, "DAPI": 2}
@@ -135,23 +146,56 @@ def test_safety_valve_and_unload_on_error(tmp_path: Path, monkeypatch: pytest.Mo
 
     class Boom(FakeSmartRoi):
         def score_candidate_tiles(self, *a, **k):  # noqa: ANN002, ANN003, ANN201
-            raise RuntimeError("ollama crashed")
+            raise RuntimeError("scorer crashed")
 
     boom = Boom({})
     g3 = run_gate(img[:, 0], ch, 0.5, p, section_id="A/S", tile_prefix="A_S", crops_root=tmp_path, smart_roi=boom)
-    assert g3.status.startswith("error") and not g3.active and boom.events == ["unload"]
+    assert g3.status.startswith("error") and not g3.active
 
 
-def test_real_scorer_without_ollama(tmp_path: Path, gate_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real smart_roi.score_candidate_tiles (memory/heuristic score only) runs end to end."""
-    monkeypatch.setenv("HISTOAI_NO_OLLAMA", "1")
+def test_real_scorer_runs_end_to_end(tmp_path: Path, gate_on: None) -> None:
+    """The real smart_roi.score_candidate_tiles (rule fallback: empty memory) runs end to end."""
     _, img, _, _ = _section(SectionParams(height_px=512, width_px=512, seed=5))
     p = SmartRoiParams(gate_tile_um=128.0, thumb_px=128)
     g = run_gate(img[:, 0], {"WGA": 0, "IB4": 1, "DAPI": 2}, 0.5, p, section_id="A/S", tile_prefix="A_S",
                  crops_root=tmp_path)
     assert g.status in {"ok"} or g.status.startswith("unreliable")
     assert len(g.tiles) == 4 and {"decision", "final_score", "tissue_fraction"} <= set(g.tiles.columns)
-    assert (tmp_path / "memory_thumbs").is_dir()  # ROIMemory lives in 02_hitl_crops
+    assert g.model == "rules"
+
+
+def test_classifier_learns_from_clicks_and_is_deterministic(tmp_path: Path) -> None:
+    _teach(tmp_path, 12)
+    tiles = [("g_good", _tile("good", 100)), ("g_bad", _tile("bad", 101)), ("g_good2", _tile("good", 102))]
+    first = smart_roi.score_candidate_tiles(tiles, memory_dir=tmp_path)
+    again = smart_roi.score_candidate_tiles(tiles, memory_dir=tmp_path)
+    assert first == again
+    by = {r["tile_id"]: r for r in first}
+    assert all(r["method"] == "classifier" for r in first)
+    assert by["g_good"]["accepted"] and by["g_good2"]["accepted"] and not by["g_bad"]["accepted"]
+
+
+def test_fallback_to_rules_below_minimum_labels(tmp_path: Path) -> None:
+    _teach(tmp_path, 2)  # 4 labels < min_labels
+    tile = _tile("good", 7)
+    (r,) = smart_roi.score_candidate_tiles([("t", tile)], memory_dir=tmp_path)
+    assert r["method"] == "rules"
+    assert r["final_score"] == pytest.approx(smart_roi.heuristic_transverse_score(r["features"]), abs=1e-4)
+    # yeterli etiket olsa bile tek sinif varsa kurallara dusulur
+    one = tmp_path / "one"
+    mem = smart_roi.ROIMemory(one)
+    for i in range(6):
+        mem.add_feedback(f"good{i}", "A/S", True, "synthetic", _tile("good", i))
+    (r1,) = smart_roi.score_candidate_tiles([("t", tile)], memory_dir=one, min_labels=4)
+    assert r1["method"] == "rules"
+
+
+def test_old_referee_setting_warns_but_runs(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        p = SmartRoiParams.model_validate({"use_vision_referee": True, "ollama_model": "qwen3-vl:8b",
+                                           "unload_before_segmentation": True})
+    assert "use_vision_referee" in caplog.text and p.min_labels >= 1
+    assert not hasattr(p, "use_vision_referee")
 
 
 def test_roi_feedback_teaches_memory(tmp_path: Path) -> None:
@@ -165,10 +209,9 @@ def test_roi_feedback_teaches_memory(tmp_path: Path) -> None:
         Image.fromarray(rng.integers(0, 255, (64, 64, 3), dtype=np.uint8)).save(proj.uncertain_tiles / f"{tid}.png")
         (proj.uncertain_tiles / f"{tid}.json").write_text(json.dumps(
             {"tile_id": tid, "section_id": "A/S", "final_score": 0.5, "memory_score": 0.4, "reason": "fold",
-             "qwen_verdict": {"is_valid_transverse_roi": False, "confidence": 0.6, "artifacts": ["fold"],
-                              "reason": "tissue fold"}}))
+             "method": "classifier"}))
     tiles = core.uncertain_tiles(proj)
-    assert len(tiles) == 2 and tiles.qwen.iloc[0] == "artifact (0.60)"
+    assert len(tiles) == 2 and tiles.method.iloc[0] == "classifier"
     assert core.roi_feedback(proj, tiles.json.iloc[0], accepted=True) == 1
     assert core.roi_feedback(proj, tiles.json.iloc[1], accepted=False) == 2
     mem = json.loads(proj.roi_memory.read_text())
@@ -189,7 +232,7 @@ def test_app_tab3_roi_teaching_panel(tmp_path: Path) -> None:
     tid = "A__heart_S__g0001"
     Image.fromarray(np.full((64, 64, 3), 120, np.uint8)).save(proj.uncertain_tiles / f"{tid}.png")
     (proj.uncertain_tiles / f"{tid}.json").write_text(json.dumps({"tile_id": tid, "section_id": "A/S",
-                                                                  "final_score": 0.52, "qwen_verdict": None}))
+                                                                  "final_score": 0.52}))
     at = AppTest.from_file(str(APP), default_timeout=120)
     at.session_state["project"] = str(proj.root)
     at.run()

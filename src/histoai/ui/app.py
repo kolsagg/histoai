@@ -144,11 +144,6 @@ def resolved(key: str, default: Path | None) -> Path | None:
     return Path(v).expanduser() if v else default
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def _ollama_status() -> str:
-    return core.ollama_status()
-
-
 def need_project() -> None:
     st.info("Choose a **Project Folder** in the sidebar: every tab reads and writes inside it.")
 
@@ -182,7 +177,7 @@ def roi_teaching_panel(project: core.ProjectPaths) -> None:
             score = f"{t.final_score:.2f}" if isinstance(t.final_score, int | float) else "–"
             mscore = f"{t.memory_score:.2f}" if isinstance(t.memory_score, int | float) else "–"
             st.caption(f"`{t.section_id}` · score {score} (morphology/memory {mscore})  \n"
-                       f"Qwen-VL: **{t.qwen}**" + (f" · {t.qwen_reason}" if t.qwen_reason else "")
+                       f"decided by: **{t.method or 'rules'}**"
                        + (f"  \nsuspected: {t.reason}" if t.reason else ""))
             b1, b2 = st.columns(2)
             if b1.button("Approve Transverse ROI", key=f"roi_ok_{t.tile_id}", **WIDE):
@@ -442,11 +437,11 @@ with tab2:
     if sheet_ok and "wga_ib4" in (stains if stain == "all" else [stain]):
         smart = st.toggle("🧠 Smart ROI gate (wga_ib4): skip longitudinal / papillary / lumen / fold tiles before segmentation",
                           value=True, key="t2_smart_roi",
-                          help="Tissue tiles are scored by your ROI memory (tab 3) and Qwen-VL via Ollama; the model "
-                               "is unloaded before Cellpose starts. Uncertain tiles are kept and saved for review in "
+                          help="Tissue tiles are scored by a local classifier trained on your ROI clicks (tab 3; "
+                               "rule-based until enough clicks). Uncertain tiles are kept and saved for review in "
                                "02_hitl_crops/uncertain_tiles/.")
         if smart:
-            st.caption(f"{_ollama_status()} · ROI memory: {core.roi_memory_stats(P)['n'] if P else 0} examples")
+            st.caption(f"ROI memory: {core.roi_memory_stats(P)['n'] if P else 0} examples")
         else:
             overrides["wga_ib4"] = core.merge(overrides.get("wga_ib4", {}), {"use_smart_roi": False})
     if sheet_ok:
