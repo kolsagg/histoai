@@ -69,11 +69,12 @@ def test_plugin_anisotropic_pixels_scale_area_by_y(tmp_path: Path) -> None:
 
 def test_same_scene_two_resolutions_same_result(tmp_path: Path) -> None:
     res = {}
-    for px in (0.5, 0.35):
+    for px in (0.5, 0.35, 0.25):
         n = round(320 / px)
         t = _run(SectionParams(height_px=n, width_px=n, pixel_size_um=px, seed=7), out=tmp_path / str(px))
         acc = t[t.accepted]
         res[px] = (len(acc), acc.area_um2.mean())
-    (n1, a1), (n2, a2) = res[0.5], res[0.35]
+    (n1, a1), (n2, a2) = res[0.5], res[0.25]
+    print(res)
     assert abs(a1 / a2 - 1) < 0.06, res
     assert abs(n1 / n2 - 1) < 0.15, res

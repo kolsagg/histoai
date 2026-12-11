@@ -107,6 +107,19 @@ def min_feret_px(coords: np.ndarray) -> float:
     return float((proj.max(axis=0) - proj.min(axis=0)).min())
 
 
+# Eskiden piksel olarak yazılmış sabitler (0,5 µm/px'te 1 px ve 3 px) mikrometre cinsinden
+OPEN_RADIUS_UM = 0.5
+MIN_SPECK_UM2 = 0.75
+
+
+def _um_to_px(um: float, px: float) -> int:
+    return max(1, int(round(um / px)))
+
+
+def _speck_px(px: float) -> int:
+    return max(1, int(round(MIN_SPECK_UM2 / px**2)))
+
+
 def _smooth(img: np.ndarray, sigma_px: float) -> np.ndarray:
     img = img.astype(np.float32)
     return ndi.gaussian_filter(img, sigma_px) if sigma_px > 0 else img
@@ -240,7 +253,7 @@ class ClassicalCardiomyocyteSegmenter:
         # isolated bright specks (noise, puncta) inside a cell would carve a hole into the
         # distance map and split the cell; the membrane network itself is large and connected
         membrane = _drop_small(membrane, int(math.ceil(self.p.speck_um2 / self.px**2)))
-        interior = ndi.binary_opening(~membrane, disk(1))
+        interior = ndi.binary_opening(~membrane, disk(_um_to_px(OPEN_RADIUS_UM, self.px)))
         dist = ndi.distance_transform_edt(interior)
         # 8-connected: distance ridges of oblique cells are only diagonally connected; a
         # 4-connected labelling would turn one ridge into many seeds and slice the cell.
@@ -367,7 +380,8 @@ class BlobDetector:
         """One channel alone (2-D grayscale) -> labels."""
         if self.threshold is None:
             raise RuntimeError("calibrate() first")
-        mask = self._component_filter(_drop_small(self._signal(ch) > self.threshold, 3))
+        mask = self._component_filter(
+            _drop_small(self._signal(ch) > self.threshold, _speck_px(self.px)))
         if self.max_component_aspect is not None and mask.any():
             lab, _ = ndi.label(mask)
             t = regionprops_table(lab, properties=("label", "axis_major_length", "axis_minor_length"))
@@ -418,7 +432,8 @@ class CapillaryDetector(BlobDetector):
         """IB4 channel alone (2-D grayscale) -> ``cap_labels`` (solid blobs + filled rings)."""
         if self.threshold is None:
             raise RuntimeError("calibrate() first")
-        mask = self._component_filter(_drop_small(self._signal(ch) > self.threshold, 3))
+        mask = self._component_filter(
+            _drop_small(self._signal(ch) > self.threshold, _speck_px(self.px)))
         if mask.any() and self.max_component_aspect is not None:
             lab, _ = ndi.label(mask)
             t = regionprops_table(lab, properties=("label", "axis_major_length", "axis_minor_length"))
@@ -476,7 +491,8 @@ class CapillaryDetector(BlobDetector):
             if not inner.any():
                 continue
             rim = obj & ~inner
-            shell = ndi.binary_dilation(obj, disk(bg_px)) & ~ndi.binary_dilation(obj, disk(1)) & (lab[Y0:Y1, X0:X1] == 0)
+            near = ndi.binary_dilation(obj, disk(_um_to_px(OPEN_RADIUS_UM, px)))
+            shell = ndi.binary_dilation(obj, disk(bg_px)) & ~near & (lab[Y0:Y1, X0:X1] == 0)
             if not shell.any():
                 continue
             rim_mean, lumen_mean, bg_mean = float(win[rim].mean()), float(win[inner].mean()), float(win[shell].mean())
