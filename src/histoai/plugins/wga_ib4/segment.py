@@ -93,6 +93,33 @@ def enclosing_circle_fill(coords: np.ndarray) -> float:
     return float(len(coords) / (math.pi * r * r)) if r > 0 else 0.0
 
 
+def min_feret_px(coords: np.ndarray) -> float:
+    """En dar çap (MinFeret, piksel): piksel karelerinin dışbükey zarfının en küçük genişliği;
+    kesit açısından etkilenmez. Zarf kenarlarına dik genişlikler arasındaki en küçüğü."""
+    corners = (coords[:, None, :] + _CORNERS[None]).reshape(-1, 2)
+    try:
+        h = corners[ConvexHull(corners).vertices]
+    except QhullError:
+        return 0.0
+    e = np.roll(h, -1, axis=0) - h
+    n = np.stack([-e[:, 1], e[:, 0]], axis=1) / np.linalg.norm(e, axis=1, keepdims=True)
+    proj = h @ n.T
+    return float((proj.max(axis=0) - proj.min(axis=0)).min())
+
+
+# Eskiden piksel olarak yazılmış sabitler (0,5 µm/px'te 1 px ve 3 px) mikrometre cinsinden
+OPEN_RADIUS_UM = 0.5
+MIN_SPECK_UM2 = 0.75
+
+
+def _um_to_px(um: float, px: float) -> int:
+    return max(1, int(round(um / px)))
+
+
+def _speck_px(px: float) -> int:
+    return max(1, int(round(MIN_SPECK_UM2 / px**2)))
+
+
 def _smooth(img: np.ndarray, sigma_px: float) -> np.ndarray:
     img = img.astype(np.float32)
     return ndi.gaussian_filter(img, sigma_px) if sigma_px > 0 else img
@@ -226,7 +253,7 @@ class ClassicalCardiomyocyteSegmenter:
         # isolated bright specks (noise, puncta) inside a cell would carve a hole into the
         # distance map and split the cell; the membrane network itself is large and connected
         membrane = _drop_small(membrane, int(math.ceil(self.p.speck_um2 / self.px**2)))
-        interior = ndi.binary_opening(~membrane, disk(1))
+        interior = ndi.binary_opening(~membrane, disk(_um_to_px(OPEN_RADIUS_UM, self.px)))
         dist = ndi.distance_transform_edt(interior)
         # 8-connected: distance ridges of oblique cells are only diagonally connected; a
         # 4-connected labelling would turn one ridge into many seeds and slice the cell.
@@ -281,7 +308,10 @@ class CellposeCardiomyocyteSegmenter:
                 **self.resolved.describe()}
 
 
-def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
+def measure_cells(pixel_um: float, wga_index: int, pixel_y_um: float | None = None):  # noqa: ANN201
+    """Alan x*y piksel boyutuyla, uzunluklar x ile (eşyönsüz piksellerde yaklaşık) hesaplanır."""
+    area_px_um2 = pixel_um * (pixel_y_um or pixel_um)
+
     def _measure(lab: np.ndarray, data: np.ndarray, kept: np.ndarray) -> pd.DataFrame:
         t = pd.DataFrame(regionprops_table(
             lab, intensity_image=data[wga_index],
@@ -290,8 +320,10 @@ def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
                         "intensity_mean"),
         ))
         t = t[t["label"].isin(kept)]
-        fill = {r.label: enclosing_circle_fill(r.coords) for r in regionprops(lab) if r.label in set(t["label"])}
-        area = t["area"] * pixel_um**2
+        regs = [r for r in regionprops(lab) if r.label in set(t["label"])]
+        fill = {r.label: enclosing_circle_fill(r.coords) for r in regs}
+        feret = {r.label: min_feret_px(r.coords) * pixel_um for r in regs}
+        area = t["area"] * area_px_um2
         perim = t["perimeter_crofton"].clip(lower=1e-6) * pixel_um
         return pd.DataFrame({
             "label": t["label"],
@@ -300,6 +332,7 @@ def measure_cells(pixel_um: float, wga_index: int):  # noqa: ANN201
             "circularity": (4 * math.pi * area / perim**2).clip(upper=1.0),
             "major_axis_um": t["axis_major_length"] * pixel_um,
             "minor_axis_um": t["axis_minor_length"] * pixel_um,
+            "min_feret_um": t["label"].map(feret).astype(float),
             "aspect_ratio": t["axis_major_length"] / t["axis_minor_length"].clip(lower=1e-6),
             "axis_ratio": t["axis_minor_length"] / t["axis_major_length"].clip(lower=1e-6),
             "solidity": t["solidity"],
@@ -347,7 +380,8 @@ class BlobDetector:
         """One channel alone (2-D grayscale) -> labels."""
         if self.threshold is None:
             raise RuntimeError("calibrate() first")
-        mask = self._component_filter(_drop_small(self._signal(ch) > self.threshold, 3))
+        mask = self._component_filter(
+            _drop_small(self._signal(ch) > self.threshold, _speck_px(self.px)))
         if self.max_component_aspect is not None and mask.any():
             lab, _ = ndi.label(mask)
             t = regionprops_table(lab, properties=("label", "axis_major_length", "axis_minor_length"))
@@ -398,7 +432,8 @@ class CapillaryDetector(BlobDetector):
         """IB4 channel alone (2-D grayscale) -> ``cap_labels`` (solid blobs + filled rings)."""
         if self.threshold is None:
             raise RuntimeError("calibrate() first")
-        mask = self._component_filter(_drop_small(self._signal(ch) > self.threshold, 3))
+        mask = self._component_filter(
+            _drop_small(self._signal(ch) > self.threshold, _speck_px(self.px)))
         if mask.any() and self.max_component_aspect is not None:
             lab, _ = ndi.label(mask)
             t = regionprops_table(lab, properties=("label", "axis_major_length", "axis_minor_length"))
@@ -456,7 +491,8 @@ class CapillaryDetector(BlobDetector):
             if not inner.any():
                 continue
             rim = obj & ~inner
-            shell = ndi.binary_dilation(obj, disk(bg_px)) & ~ndi.binary_dilation(obj, disk(1)) & (lab[Y0:Y1, X0:X1] == 0)
+            near = ndi.binary_dilation(obj, disk(_um_to_px(OPEN_RADIUS_UM, px)))
+            shell = ndi.binary_dilation(obj, disk(bg_px)) & ~near & (lab[Y0:Y1, X0:X1] == 0)
             if not shell.any():
                 continue
             rim_mean, lumen_mean, bg_mean = float(win[rim].mean()), float(win[inner].mean()), float(win[shell].mean())
@@ -493,7 +529,7 @@ def nucleus_detector(p: DapiParams, index: int, pixel_um: float) -> BlobDetector
                         background_size_um=None, name="dapi")
 
 
-def measure_blobs(pixel_um: float, index: int):  # noqa: ANN201
+def measure_blobs(pixel_um: float, index: int, pixel_y_um: float | None = None):  # noqa: ANN201
     def _measure(lab: np.ndarray, data: np.ndarray, kept: np.ndarray) -> pd.DataFrame:
         t = pd.DataFrame(regionprops_table(
             lab, intensity_image=data[index],
@@ -509,7 +545,7 @@ def measure_blobs(pixel_um: float, index: int):  # noqa: ANN201
                 centre[r.label] = float(img[cy, cx]) / max(float(img[r.coords[:, 0], r.coords[:, 1]].mean()), 1e-6)
         return pd.DataFrame({
             "label": t["label"],
-            "area_um2": t["area"] * pixel_um**2,
+            "area_um2": t["area"] * pixel_um * (pixel_y_um or pixel_um),
             "equivalent_diameter_um": np.sqrt(4 * t["area"] / math.pi) * pixel_um,
             "centre_to_mean": t["label"].map(centre).astype(float),
             "aspect_ratio": t["axis_major_length"] / t["axis_minor_length"].clip(lower=1.0),
