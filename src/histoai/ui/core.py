@@ -826,12 +826,9 @@ def dataset_summary(dataset: Path) -> dict[str, Any]:
 
 
 def train_config(dataset: Path, *, base_model: str = "cyto3", epochs: int = 100, device: str = "auto",
-                 diameter_um: float | None = None, learning_rate: float | None = 1e-5,
+                 diameter_um: float | None = None, learning_rate: float | None = None,
                  base_config: Path | None = None) -> dict[str, Any]:
-    """TrainConfig for ``histoai hitl train``: stain/organ come from the dataset itself.
-
-    UI egitimi varsayilan olarak 1e-5 kullanir (0.1 modeli bozar); None verilirse taban config/TrainConfig kalir.
-    """
+    """TrainConfig for ``histoai hitl train``: stain/organ come from the dataset itself."""
     from histoai.hitl.train import TrainConfig
 
     cfg: dict[str, Any] = yaml.safe_load(Path(base_config).read_text()) if base_config else {}
