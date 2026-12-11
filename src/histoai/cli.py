@@ -789,5 +789,53 @@ def eval_gate(
     raise typer.Exit(int(code))
 
 
+@eval_app.command("points")
+def eval_points(
+    path: ProjectArg = Path("."),
+    tolerance_um: Annotated[float, typer.Option(help="Match distance in micrometres")] = 3.0,
+    json_out: JsonOpt = False,
+) -> None:
+    """Capillary point evaluation: the researcher's marked points (05_manual/capillary_points.csv: hayvan,
+    kesit, x_um, y_um) vs the program's counted capillaries, one-to-one within a distance. Reports TP/FP/FN,
+    F1 and count error; per-section table goes to 05_manual/points_sections.csv."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.points import points_project
+
+    if json_out:
+        run_json("eval points", lambda: points_project(path, tolerance_um))
+    try:
+        out = points_project(path, tolerance_um)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    f1 = "n/a" if out["f1"] is None else f"{out['f1']:.3f}"
+    typer.echo(f"points: {out['n_sections']} sections / {out['n_animals']} animals  TP={out['tp']} FP={out['fp']} "
+               f"FN={out['fn']}  F1={f1}  count error={out['count_error_percent']:.3g}% ({out['direction']})  "
+               f"{out['n_sections_missing']} sections not in the runs; table: {out['tables'][0]}")
+
+
+@eval_app.command("suggest")
+def eval_suggest(
+    path: ProjectArg = Path("."),
+    n: Annotated[int, typer.Option(help="How many sections to suggest")] = 10,
+    json_out: JsonOpt = False,
+) -> None:
+    """Sections most worth measuring by hand: ~70% that look wrong (failed, empty, outlier), ~30% random
+    (fixed seed), never already measured, tuning animals only once the split exists. Agent output has
+    anonymous codes (kesit-NN); real names are in 05_manual/suggested_sections.csv."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.suggest import suggest_project
+
+    if json_out:
+        run_json("eval suggest", lambda: suggest_project(path, n))
+    try:
+        out = suggest_project(path, n)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"suggested {out['n_suggested']} sections ({out['n_looks_wrong']} look wrong, {out['n_random']} random, "
+               f"scope {out['scope']}); list with real names: {out['tables'][0]}")
+
+
 if __name__ == "__main__":
     app()
