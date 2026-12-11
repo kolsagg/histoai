@@ -60,6 +60,10 @@ Fark saldırısına karşı (`eval compare` / `eval points`): toplam sayılar ya
 
 `summary.runs[]` (en yenisi önce): `run_id`, `state` (`running` / `done` / `failed` / `unknown`), `stain`, `sections_done`, `sections_total`, `sections_failed` (yalnız `done` iken; koşu kaydındaki hatalı kesit sayısı, adları ve hata metinleri gitmez), `duration_s`, `failed_section` (yalnız `failed` iken, `kesit-NN`). `unknown`: canlı önizleme kapalıyken kayıt yok (koşu sürüyor ya da yarıda kesildi).
 
+### `histoai analyze NUMUNE_LISTESI [...] --json`
+
+Normal koşuyu yapar; ekran çıktısı (kesit başına değerler, yollar) atılır, günlükler `01_analysis/agent.log`'a gider. `summary`: `n_sections_ok`, `n_sections_failed`; `run_id` zarfın üst alanındadır. `--stain all` iken sayılar bütün boyaların toplamı, `run_id` en yeni koşununkidir. Hatalı argüman ya da koşu ayarı hatası `bad_args` (2). `aggregate`, `export-results`, `inspect`, `hitl` `--json` almaz.
+
 ### `histoai eval template [YOL] --json`
 
 Proje klasöründe (varsayılan: bulunulan klasör) `05_manual/` oluşturur ve içine boş elle ölçüm tablosu `manual_measurements.csv` (`hayvan, kesit, ölçüm, değer, tekrar`; UTF-8 BOM, Excel uyumlu) ile sütun eşleme dosyası `columns.yaml` yazar. Var olan dosyanın üstüne yazmaz.
