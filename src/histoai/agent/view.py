@@ -62,6 +62,37 @@ VIEWS: dict[str, dict[str, Any]] = {
     # yalnız toplam sayılar: hayvan ya da karo bazında değer yok
     "roi-accuracy": {"method": frozenset({"classifier", "not enough labels"}), "accuracy": float,
                      "n_labels": int, "n_animals": int, "n_folds": int},
+    # yalnız küme büyüklükleri: hayvan kimliği yerel dosyada (05_manual/split.json) kalır
+    "eval split": {"state": frozenset({"created", "unchanged", "extended"}), "n_tune": int, "n_test": int,
+                   "n_added": int, "test_fraction": float, "seed": int},
+    # karar, ölçüm başına toplam puan ve yön, sayılar; hayvan ya da kesit bazında değer yok
+    "eval gate": {
+        "decision": frozenset({"geçti", "kaldı", "veri yetmiyor"}),
+        "reasons": [frozenset({"improved", "worse_measurement", "worse_old_set", "missing_sections",
+                               "too_few_animals", "ci_covers_zero"})],
+        "measurements": [{
+            "measurement": frozenset(MEASUREMENTS),
+            "n_animals": int,
+            "n_sections": int,
+            "current_error": float,
+            "candidate_error": float,
+            "ci_low": float,
+            "ci_high": float,
+            "change": frozenset({"better", "worse", "no_change", "too_few_animals"}),
+            "direction": frozenset({"over", "under", "none"}),
+            "threshold": float,
+            "more_test_animals": int,
+        }],
+        "n_test_animals": int,
+        "n_unassigned_animals": int,
+        "n_sections_missing": int,
+        "old_sets": {"n_sets": int, "n_checked": int, "n_worse": int},
+        "more_animals": int,
+        "more_sections": int,
+        "ci_level": float,
+        "n_bootstrap": int,
+        "min_animals": int,
+    },
 }
 
 

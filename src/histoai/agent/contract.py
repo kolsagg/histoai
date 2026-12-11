@@ -57,6 +57,12 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
                          "empty diff or text too long).",
                          "Use dotted keys of the stain's parameter model and values it accepts; texts up to 1000 characters."),
     "project_not_found": (ExitCode.NOT_FOUND, "Project folder not found.", "Pass an existing project folder."),
+    "split_too_few_animals": (ExitCode.NOT_FOUND, "The manual measurement table has fewer than two animals; "
+                              "there is nothing to split.",
+                              "Ask the researcher to fill 05_manual/manual_measurements.csv, then run "
+                              "`histoai eval split`."),
+    "split_not_found": (ExitCode.NOT_FOUND, "No frozen animal split in this project.",
+                        "Run `histoai eval split` once before `histoai eval gate`."),
 }
 PARAMS: dict[str, re.Pattern[str]] = {
     "kind": re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}"),  # istisna sınıfı adı
