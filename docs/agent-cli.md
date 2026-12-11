@@ -20,7 +20,7 @@ Hatalı bayrak ya da bilinmeyen komut gibi argüman hataları da zarf olur: `bad
 
 ## Günlükler (karar B1)
 
-Ajan komutları kabukta çalıştırdığı için stderr'i de okur. Bu yüzden `--json` kipinde günlükler, Python uyarıları ve stderr'e yazılan her şey çalışma klasöründeki `01_analysis/agent.log` dosyasına eklenir (proje izin dosyası bu klasörü ajana kapatır). Çalışma klasöründe `01_analysis` yoksa atılır. Zarf günlüğün içeriğini taşımaz; beklenmeyen hatanın önerisi yalnız bu sabit yolu anar. Sınır: C kütüphanelerinin doğrudan işletim sistemi düzeyinde stderr'e yazdığı satırlar yakalanmaz.
+Ajan komutları kabukta çalıştırdığı için stderr'i de okur. Bu yüzden `--json` kipinde günlükler, Python uyarıları ve stderr'e yazılan her şey komutun hedeflediği projenin `01_analysis/agent.log` dosyasına eklenir (proje izin dosyası bu klasörü ajana kapatır). Hedef proje komutun `PATH` / `--path` değeri, `analyze`da numune listesinin klasörüdür; çalışma klasörüne bakılmaz (ajan her yerde `01_analysis` açıp günlüğü okuyamasın). Proje bilinmiyorsa ya da altında `01_analysis` yoksa günlük atılır. Zarf günlüğün içeriğini taşımaz; beklenmeyen hatanın önerisi yalnız bu sabit yolu anar. Sınır: C kütüphanelerinin doğrudan işletim sistemi düzeyinde stderr'e yazdığı satırlar yakalanmaz.
 
 ## Çıkış kodları
 
@@ -43,7 +43,7 @@ Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `ke
 
 Fark saldırısına karşı (`eval compare` / `eval points`): toplam sayılar yalnız bütün uygun elle ölçülmüş kesitler **tek bir koşuda** (01_analysis altındaki en son koşu) gerçek ölçümle eşleşince ve bu kesitler en az `min_animals` (6) hayvana yayılınca verilir; değilse `status` `veri yetmiyor`, çıkış 4, yalnız sayımlar. Böylece ajan bir kesiti düşürüp iki toplamın farkından tek kesit değeri çıkaramaz. Eval yalnız `01_analysis/` altındaki koşuları ve `05_manual/` içindeki elle ölçüm dosyalarını okur; izin dosyası ajanın bu iki klasöre yazmasını kapatır. Hayvan bazında baskınlık denetimi yok.
 
-**Kalan risk.** İzin dosyası yalnız ajanın dosya araçlarını (Read/Edit) kapatır. Kabuk erişimi olan bir ajan hazırladığı bir numune tablosuyla ya da hayvan alt kümesiyle `histoai analyze` koşturup iki tam koşunun toplamlarının farkından tek hayvan ya da kesit değerini yine çıkarabilir. Kabuk komutlarıyla sahte bir proje klasörü kurup gerçek elle ölçüm ve program dosyalarını içine kopyalayarak eval'i ona da yöneltebilir. Bunları ancak ajanı ayrı bir OS kullanıcısında ya da kum havuzunda (sandbox) çalıştırmak tam olarak engeller.
+**Kalan risk.** İzin dosyası yalnız ajanın dosya araçlarını (Read/Edit) kapatır. Kabuk erişimi olan bir ajan hazırladığı bir numune tablosuyla ya da hayvan alt kümesiyle `histoai analyze` koşturup iki tam koşunun toplamlarının farkından tek hayvan ya da kesit değerini yine çıkarabilir. Kabuk komutlarıyla sahte bir proje klasörü kurup gerçek elle ölçüm ve program dosyalarını içine kopyalayarak eval'i ona da yöneltebilir. Bunları ancak ajanı ayrı bir OS kullanıcısında ya da kum havuzunda (sandbox) çalıştırmak tam olarak engeller. İzin dosyasının (`<proje>/.claude/settings.json`) proje kuralları proje köküne bağlı `/yol` kalıplarıdır: Claude Code proje kök klasöründe başlatılmazsa bu kurallar etkin değildir, ajan proje kökünü çalışma klasörü yaparak başlatılmalıdır. Claude Code'un büyük harfli uzantıları (`.TIF`, `.LIF`) küçük harfli deny kalıplarıyla eşleyip eşlemediği doğrulanmadı.
 
 ## Yeni bir `--json` komutu eklemek
 

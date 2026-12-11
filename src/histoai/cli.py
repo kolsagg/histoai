@@ -32,10 +32,11 @@ class _AgentGroup(TyperGroup):
         argv = list(sys.argv[1:] if args is None else args)
         if "--json" not in argv:
             return super().main(args, prog_name, complete_var, standalone_mode, **extra)
-        from histoai.agent.json_mode import json_main
+        from histoai.agent.json_mode import json_main, target_project
 
         command = argv[0] if argv and argv[0] in self.commands else "unknown"  # ajana yalnız kayıtlı komut adı
-        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command)
+        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command,
+                  target_project(self, argv))
 
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, cls=_AgentGroup,
