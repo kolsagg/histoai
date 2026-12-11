@@ -8,8 +8,6 @@ Never-changing values. Agent reads here instead of guessing.
 | CLI komutu | `histoai` (`histoai.cli:app`) | pyproject.toml |
 | Python | >=3.11 (README: 3.12) | pyproject.toml, README.md |
 | Streamlit adresi | http://localhost:8501 | MACOS_SETUP.md, README.md; `histoai ui --port` ile değişir |
-| Ollama modeli | `qwen3-vl:8b` | src/histoai/plugins/wga_ib4/params.py (`ollama_model`) |
-| Ollama adresi | http://localhost:11434 | src/histoai/smart_roi.py |
 | GitHub deposu | kolsagg/histoai (özel, varsayılan dal main) | oluşturuldu 2026-12-11 |
 | Ana dal | main | |
 | Taban dal | baseline/mac-2026-12-11 | arkadaşın Mac sürümünün anlık görüntüsü |

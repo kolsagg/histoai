@@ -1,0 +1,94 @@
+"""Proje klasöründe eval: şablon yazımı ve karşılaştırma (CLI ``histoai eval`` bunu çağırır).
+
+Tam kesit tablosu yalnız ``05_manual/`` içine yazılır (proje izin dosyası bu klasörü ajana
+kapatır); ajana dönen özet yalnız ölçüm başına toplam değerlerdir (karar B1).
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yaml
+
+from histoai.agent.contract import AgentError
+from histoai.eval.metrics import agreement
+from histoai.eval.tables import MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair
+
+MANUAL_NAME = "manual_measurements.csv"
+MAP_NAME = "columns.yaml"
+SECTIONS_OUT = "compare_sections.csv"
+METRICS_OUT = "compare_metrics.csv"
+
+MAP_TEMPLATE = """\
+# Elle ölçüm sütun eşlemesi (histoai eval compare okur).
+# columns: histoai sütun adı -> sizin CSV dosyanızdaki başlık. Başlıklarınız farklıysa sağ tarafı değiştirin.
+columns:
+{columns}
+# measurements: sizin dosyanızdaki ölçüm adı -> histoai ölçüm adı. Kendi adlarınızı sola ekleyin.
+measurements:
+{measurements}
+"""
+
+
+def _project(root: Path):  # noqa: ANN202 - ui.core ağır; yalnız eval komutunda yüklenir
+    from histoai.ui.core import PROJECT_SUBDIRS, ProjectPaths
+
+    paths = ProjectPaths(Path(root).expanduser().resolve()).ensure()
+    return paths, paths.root / PROJECT_SUBDIRS["manual"]
+
+
+def write_template(root: Path) -> dict[str, Any]:
+    """Boş elle ölçüm tablosu ve eşleme dosyası; var olan dosyanın üstüne yazmaz."""
+    _, manual_dir = _project(root)
+    files = {manual_dir / MANUAL_NAME: ",".join(MANUAL_COLUMNS) + "\n",
+             manual_dir / MAP_NAME: MAP_TEMPLATE.format(
+                 columns="\n".join(f"  {c}: {c}" for c in MANUAL_COLUMNS),
+                 measurements="\n".join(f"  {m}: {m}" for m in MEASUREMENTS))}
+    written = [p for p in files if not p.exists()]
+    for p in written:
+        # utf-8-sig: Excel (Mac/Windows) ö, ç, ğ harflerini BOM ile doğru açar
+        p.write_text(files[p], encoding="utf-8-sig" if p.suffix == ".csv" else "utf-8")
+    return {"columns": list(MANUAL_COLUMNS), "measurements": list(MEASUREMENTS), "files_written": len(written),
+            "written": written}
+
+
+def _finite(v: Any) -> Any:
+    return None if isinstance(v, float) and not math.isfinite(v) else v
+
+
+def read_manual(root: Path, manual: Path | None = None, column_map: Path | None = None) -> pd.DataFrame:
+    """Elle ölçüm tablosu (varsayılan: ``05_manual`` içindeki dosyalar), sabit metinli ajan hatalarıyla."""
+    _, manual_dir = _project(root)
+    manual = Path(manual) if manual else manual_dir / MANUAL_NAME
+    column_map = Path(column_map) if column_map else manual_dir / MAP_NAME
+    if not manual.is_file() or (column_map != manual_dir / MAP_NAME and not column_map.is_file()):
+        raise AgentError("manual_not_found")
+    try:
+        mapping = yaml.safe_load(column_map.read_text(encoding="utf-8-sig")) if column_map.is_file() else None
+        return load_manual(manual, mapping)
+    except (ManualFormatError, yaml.YAMLError) as e:
+        raise AgentError("manual_bad_format") from e
+
+
+def compare_project(root: Path, manual: Path | None = None, column_map: Path | None = None) -> dict[str, Any]:
+    """Programın kesit tablosunu elle ölçümle karşılaştırır, tam tabloları ``05_manual``e yazar.
+    Dönen sözlüğün ``measurements`` ve ``manual_rows_unused`` alanları ajana gidebilir."""
+    from histoai.aggregate.export import find_analysis_runs
+
+    runs = find_analysis_runs(Path(root))
+    if not runs:
+        raise AgentError("not_found")
+    _, manual_dir = _project(root)
+    paired, unused = pair(load_program(runs), read_manual(root, manual, column_map))
+    if paired.empty:
+        raise AgentError("eval_no_match")
+    metrics = agreement(paired)
+    paired.assign(difference=paired["program"] - paired["manual"]).to_csv(manual_dir / SECTIONS_OUT, index=False)
+    metrics.to_csv(manual_dir / METRICS_OUT, index=False)
+    rows = [{k: _finite(v) for k, v in r.items()} for r in metrics.to_dict("records")]
+    return {"measurements": rows, "manual_rows_unused": unused, "tables": [manual_dir / SECTIONS_OUT,
+                                                                           manual_dir / METRICS_OUT]}
+

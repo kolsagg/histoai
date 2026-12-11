@@ -1,0 +1,137 @@
+# Ajan CLI sözleşmesi (`--json`)
+
+Ajan (Claude Code) histoai'yi `--json` bayrağıyla çalıştırır. Kod: `src/histoai/agent/`.
+
+## Zarf
+
+`--json` verildiğinde stdout'a yalnız tek satırlık bir JSON zarfı yazılır; stderr boş kalır.
+
+```json
+{"ok": true, "command": "status", "run_id": null, "summary": {"runs": [...]}, "error": null}
+```
+
+- `ok`: komut başarılı mı.
+- `command`: çalışan komut.
+- `run_id`: komut bir koşu ürettiyse kimliği (`analyze_run_<UTC>`), yoksa `null`.
+- `summary`: komutun özeti; yalnız izin listesindeki alanlar (aşağıda). Hata varsa `null`.
+- `error`: `{code, message, suggestion}` ya da `null`. Metinler sabittir (`ERRORS`); istisna metni ve dosya yolu ajana gitmez, beklenmeyen hatada yalnız istisna türü gider.
+
+Hatalı bayrak ya da bilinmeyen komut gibi argüman hataları da zarf olur: `bad_args`, çıkış kodu 2, sabit metin (Click'in argüman değerini yineleyen mesajı gösterilmez).
+
+## Günlükler (karar B1)
+
+Ajan komutları kabukta çalıştırdığı için stderr'i de okur. Bu yüzden `--json` kipinde günlükler, Python uyarıları ve stderr'e yazılan her şey çalışma klasöründeki `01_analysis/agent.log` dosyasına eklenir (proje izin dosyası bu klasörü ajana kapatır). Çalışma klasöründe `01_analysis` yoksa atılır. Zarf günlüğün içeriğini taşımaz; beklenmeyen hatanın önerisi yalnız bu sabit yolu anar. Sınır: C kütüphanelerinin doğrudan işletim sistemi düzeyinde stderr'e yazdığı satırlar yakalanmaz.
+
+## Çıkış kodları
+
+Sabittir, sürümler arasında değişmez (`tests/test_agent_cli.py::test_exit_codes_are_fixed`).
+
+| Kod | Ad | Anlam |
+|---|---|---|
+| 0 | `OK` | başarılı |
+| 1 | `UNEXPECTED` | beklenmeyen hata |
+| 2 | `BAD_ARGS` | hatalı argüman |
+| 3 | `NOT_FOUND` | bulunamadı |
+| 4 | `GATE_FAILED` | eval kapısında kaldı |
+| 5 | `AWAITING_APPROVAL` | araştırmacı onayı bekliyor |
+
+## Gizlilik: ajan görünümü
+
+`summary` içindeki her alan `src/histoai/agent/view.py` içindeki `VIEWS` izin listesinden geçer. Listede olmayan alan yazılmaz; doğrulayıcıya uymayan değer (yanlış tür, kalıba uymayan dize) düşürülür. Ajana hiçbir zaman gitmeyenler: kesit ya da hayvan bazında değer, elle ölçüm değeri, grup etiketi, numune ve dosya adı, görüntü yolu.
+
+Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `kesit-NN`, kesitin o koşudaki 1 tabanlı sırası (`section_code`). Kodun gerçek adla eşleşmesi yalnız yerelde (UI) görülür.
+
+## Yeni bir `--json` komutu eklemek
+
+1. `VIEWS`'a komutun özet şeklini ekle (yalnız gereken alanlar, dizeler kalıpla).
+2. Gerekirse `ERRORS`'a sabit metinli hata kodu ekle.
+3. Komutta `if json_out: run_json("<komut>", lambda: ...)`.
+4. Testte çıktıyı `tests/agent_privacy.py::assert_agent_safe(res.stdout, ..., stderr=res.stderr)` ile denetle.
+
+## Komutlar
+
+### `histoai status [YOL] --json`
+
+`YOL`: proje klasörü ya da `histoai analyze --out` klasörü (varsayılan: bulunulan klasör); kendisi ve iki alt düzeyi taranır. Koşu yoksa `not_found` (3).
+
+`summary.runs[]` (en yenisi önce): `run_id`, `state` (`running` / `done` / `failed` / `unknown`), `stain`, `sections_done`, `sections_total`, `sections_failed` (yalnız `done` iken; koşu kaydındaki hatalı kesit sayısı, adları ve hata metinleri gitmez), `duration_s`, `failed_section` (yalnız `failed` iken, `kesit-NN`). `unknown`: canlı önizleme kapalıyken kayıt yok (koşu sürüyor ya da yarıda kesildi).
+
+### `histoai eval template [YOL] --json`
+
+Proje klasöründe (varsayılan: bulunulan klasör) `05_manual/` oluşturur ve içine boş elle ölçüm tablosu `manual_measurements.csv` (`hayvan, kesit, ölçüm, değer, tekrar`; UTF-8 BOM, Excel uyumlu) ile sütun eşleme dosyası `columns.yaml` yazar. Var olan dosyanın üstüne yazmaz.
+
+`summary`: `columns` (şablon sütunları), `measurements` (ölçüm adları: `csa`, `capillary_density`, `capillary_to_cm_ratio`, `interstitial_fibrosis`, `adipocyte_area`), `files_written` (0, 1 ya da 2).
+
+**Eşleme dosyası** (Q13: araştırmacının gerçek başlıkları henüz bilinmiyor). `columns`: histoai sütun adı -> araştırmacının başlığı; `measurements`: araştırmacının ölçüm adı -> histoai ölçüm adı. Eksik anahtar varsayılan adı kullanır. Ayırıcı (`,` / `;`) kendiliğinden tanınır, ondalık virgül kabul edilir; boş değerli satır atlanır, tekrar ölçümler kesit başına ortalanır. Yalnız uzun biçim okunur.
+
+```yaml
+columns: {hayvan: Mouse, kesit: Slide, ölçüm: Parameter, değer: Value}
+measurements: {"CSA (um2)": csa, "Cap density": capillary_density}
+```
+
+### `histoai eval compare [YOL] [--manual CSV] [--map YAML] --json`
+
+Programın kesit tablosunu (`YOL` ve iki alt düzeyindeki `sections.csv`; aynı kesit birden çok koşudaysa en son koşu) elle ölçümle `(hayvan, kesit, ölçüm)` üzerinden eşleştirir. Varsayılanlar: `05_manual/manual_measurements.csv`, `05_manual/columns.yaml` (yoksa belgelenen başlıklar). Fark yönü `program - elle`.
+
+Ölçüm başına hesap (`src/histoai/eval/metrics.py`): sapma ve %95 uyum aralığı (Bland-Altman, sapma -+ 1.96 SD), Lin CCC, Pearson r, yüzde hata (ortalama |fark| / |elle|; elle değeri 0 olan kesit atlanır), n. Bu tam sonuç ve kesit bazında eşleşmiş tablo yalnız yerele yazılır: `05_manual/compare_metrics.csv`, `05_manual/compare_sections.csv`.
+
+`summary.measurements[]` (ajana yalnız bunlar gider): `measurement`, `n_sections`, `n_animals`, `percent_error`, `ccc` (tek kesitte `null`), `direction` (`over` / `under` / `none`, program fazla mı az mı ölçüyor). `summary.manual_rows_unused`: eşleşmeyen ya da eşlenmemiş ölçüm adlı elle ölçüm satırı sayısı. Sapma ve uyum aralığı ölçüm biriminde olduğu için ajana gitmez.
+
+Hatalar: koşu yoksa `not_found` (3), elle ölçüm tablosu ya da verilen eşleme dosyası yoksa `manual_not_found` (3), sütun eksik / eşleme okunamıyor / sayı olmayan değer `manual_bad_format` (2), hiçbir satır eşleşmiyorsa `eval_no_match` (3).
+
+### `histoai propose --set KEY=VALUE ... --rationale METIN [--expected METIN] [--stain wga_ib4] [--path PROJE] --json`
+
+Ayar önerisi yazar: `<proje>/.histoai/proposals/<id>.json` (id, created, stain, diff `{anahtar: {old, new}}`, rationale, expected_effect, status `bekliyor`, decision). Ayarlara dokunmaz. `KEY` boyanın parametre modelindeki noktalı anahtardır (`segmentation.threshold_scale`), `VALUE` JSON. Bilinmeyen boya/anahtar, geçersiz değer, boş fark ya da 1000 karakterden uzun metin: `invalid_proposal` (2). Başarıda çıkış kodu **5** (onay bekliyor), `ok: true`. `summary`: `proposal_id`, `status`, `changed_keys` (değerler gitmez).
+
+### `histoai proposals [PROJE] --json`
+
+`summary.proposals[]`: `proposal_id`, `status` (`bekliyor` / `onaylandı` / `reddedildi` / `kapıdan geçti` / `kapıda kaldı`), `stain`, `changed_keys`, `n_changes`; `summary.counts`: durum başına sayı. Gerekçe ve ayar değerleri gitmez. Proje klasörü yoksa `project_not_found` (3).
+
+CLI'da onay komutu ve gizli bayrak yoktur; `onaylandı`/`reddedildi` durumunu yalnız UI sayfası (`ui/app.py` "Agent proposals", `proposals.decide`) verir ve kararı koşu kimliği ile o andaki ayar görüntüsüyle kaydeder. Analiz öneri dosyalarını okumaz; onaylı önerinin aday koşusu #10'un işidir.
+
+### `histoai roi-accuracy [PROJE] --json`
+
+ROI sınıflandırıcısının doğruluğunu hayvan bazında çapraz doğrulamayla (aynı hayvan hiçbir katmanda hem eğitim hem testte değil) `02_hitl_crops/roi_memory.json` etiketlerinden hesaplar. `summary`: `method` (`classifier` / `not enough labels`), `accuracy` (katmanlar üzerinden havuzlanmış; yetersiz etikette `null`), `n_labels`, `n_animals`, `n_folds`. Etiket sayısı `MIN_LABELS` altındaysa, 2'den az hayvan ya da tek sınıf varsa hata değil `not enough labels` özeti döner (çıkış kodu 0). Katman, hayvan ya da karo bazında değer ve hayvan adı gitmez; yalnız UI ("ROI classifier accuracy") katman doğruluklarını yerelde gösterir. Hayvan, hafıza kaydının `section_id` alanından (`<hayvan>/<kesit>`) alınır; bu biçimde olmayan kayıtlar (`manual`, boş) dışarıda kalır. Proje klasörü yoksa `project_not_found` (3).
+
+### `histoai eval split [PROJE] [--manual CSV] [--map YAML] --json`
+
+Elle ölçülmüş hayvanları (elle ölçüm tablosundaki `hayvan` değerleri) bir kez ayarlama (`tune`) ve test kümelerine ayırır ve `05_manual/split.json`e yazar (hayvan kimlikleri içerir; izin dosyası klasörü ajana kapatır). Ayrım hayvan bazındadır: bir hayvanın bütün kesitleri aynı kümededir.
+
+- İlk çağrı: sabit tohumlu (`SEED`) karıştırma, test payı `TEST_FRACTION` = 0.5 (yukarı yuvarlanır).
+- Sonraki çağrılar var olan hiçbir atamayı değiştirmez. Elle ölçüm tablosuna sonradan eklenen hayvan, `sha256(tohum:hayvan)` değerine göre aynı payla kümelere eklenir (ekleme sırasına bağlı değil). Yeni hayvan yoksa dosyaya dokunulmaz.
+- Sıfırlama komutu yoktur; ayrımı baştan kurmak için araştırmacı dosyayı elle siler.
+
+`summary`: `state` (`created` / `unchanged` / `extended`), `n_tune`, `n_test`, `n_added`, `test_fraction`, `seed`. Hayvan kimliği gitmez. Hatalar: elle ölçüm tablosu yoksa `manual_not_found` (3), okunamıyorsa `manual_bad_format` (2), ilk ayrımda 2'den az hayvan `split_too_few_animals` (3).
+
+### `histoai eval gate [PROJE] --candidate KLASÖR --current KLASÖR [--manual CSV] [--map YAML] --json`
+
+Aday (`--candidate`) ile mevcut (`--current`) analiz klasörlerinin kesit tablolarını (`sections.csv`, iki alt düzeye kadar; aynı kesitte en son koşu) aynı elle ölçüm tablosuyla karşılaştırır. Yalnız **test kümesindeki hayvanlar** ve üç tarafta da bulunan kesitler kullanılır; ayarlama kümesi kapıya girmez. Kod: `src/histoai/eval/gate.py`.
+
+Hesap:
+
+- Kesit hatası: `|program - elle| / |elle| * 100` (tekrar ölçümleri kesit başına ortalanır; elle değeri 0 olan kesit atlanır).
+- Tekrar ölçümü varsa (aynı hayvan, kesit, ölçüm için birden çok satır) çıta `threshold` = araştırmacının tekrar farkı: tekrarlı kesitlerde `(en büyük - en küçük) / ortalama * 100`, ölçüm başına ortalama (bütün elle ölçülmüş hayvanlardan). Kesit hatası `max(0, hata - threshold)` olur: araştırmacının kendi tekrar farkı içindeki hata ne iyileşme ne kötüleşme sayılır. Tekrar yoksa `threshold` `null`, çıta 0.
+- Hayvan başına ortalama kesit hatası; fark `d = aday - mevcut` (negatif = aday daha iyi).
+- Eşli bootstrap: hayvanlar yerine koyarak `n_bootstrap` = 10000 kez yeniden seçilir (sabit tohum, aynı girdi aynı sonucu verir); ortalama d için studentize (bootstrap-t) güven aralığı `[ci_low, ci_high]`. Düz yüzdelik aralık seçilmedi: 6 hayvanlık benzetimde sıfır etkide "iyileşme" kararını hedefin yaklaşık 5 katı sıklıkta veriyordu.
+- Aralık düzeyi `ci_level` = 1 - 0.05 / k (Bonferroni; k = yeterli hayvanı olan ölçüm sayısı): birden çok ölçümden birinin şans eseri iyileşmesi kapıyı geçirmesin.
+- Asgari hayvan `min_animals` = 6 test hayvanı (ölçüm başına).
+
+Ölçüm başına `change`: `better` (`ci_high < 0`), `worse` (`ci_low > 0`), `no_change` (aralık sıfırı kapsıyor), `too_few_animals`.
+
+Karar (`decision`) ve gerekçe (`reasons`):
+
+| Karar | Ne zaman | `reasons` | Çıkış kodu |
+|---|---|---|---|
+| `kaldı` | bir ölçümde `worse`; kayıtlı bir eski sette `worse`; adayda mevcut sonucun test kesitlerinden biri eksik | `worse_measurement`, `worse_old_set`, `missing_sections` | 4 |
+| `veri yetmiyor` | kötüleşme yok ama bir ölçümde test hayvanı 6'dan az, ya da hiçbir ölçüm `better` değil | `too_few_animals` / `ci_covers_zero` | 4 |
+| `geçti` | en az bir ölçüm `better`, hiçbiri `worse`, hepsinde yeterli hayvan, hiçbir eski sette kötüleşme yok | `improved` | 0 |
+
+Çıkış kodu yalnız `geçti`te 0'dır: `veri yetmiyor` da değişikliği kalıcı yapmaz, belirsiz sonuç başarı sanılmasın diye 4 verir; hangisi olduğu `summary.decision`dadır.
+
+**Eski onaylı setler.** `geçti` kararında o kapının test kesitleri `05_manual/gate_sets.json`e set olarak eklenir (aynı set ikinci kez eklenmez). Sonraki her kapıda aday her setle ayrıca karşılaştırılır; bir sette herhangi bir ölçüm `worse` ise karar `kaldı` (`worse_old_set`). Setin bir ölçümünde 6'dan az hayvan varsa o ölçüm o sette denetlenemez. `old_sets`: `n_sets`, `n_checked` (en az bir ölçümü denetlenen set), `n_worse`.
+
+**Kaç ölçüm daha.** Ölçüm başına `more_test_animals`: az hayvanda `6 - n`; aralık sıfırı kapsıyor ve aday ortalamada iyiyse, aralık yarı genişliğinin `1/sqrt(n)` ile daraldığı varsayımıyla `n * (yarı genişlik / |ortalama fark|)^2 - n` (kaba yaklaşım); aday ortalamada iyi değilse `null` (daha çok veri iyileşme göstermez). Üst düzeyde `veri yetmiyor` iken `more_animals` = gereken ek test hayvanı / `test_fraction` (yeni hayvanların yarısı ayarlama kümesine düşer: elle ölçülecek yeni hayvan sayısı), `more_sections` = `more_animals` x test hayvanı başına ortalama kesit. Yeni hayvanlar ölçüldükten sonra `histoai eval split` onları kümelere ekler.
+
+`summary` (ajana yalnız bunlar gider): `decision`, `reasons`, `measurements[]` (`measurement`, `n_animals`, `n_sections`, `current_error`, `candidate_error` (hayvanlar üzerinden ortalama çıta üstü yüzde hata; 6'dan az hayvanda yazılmaz), `ci_low`, `ci_high` (yüzde puan), `change`, `direction` (aday `over` / `under` ölçüyor), `threshold`, `more_test_animals`), `n_test_animals`, `n_unassigned_animals` (elle ölçülmüş ama ayrıma eklenmemiş hayvan: `eval split` çalıştırılmalı), `n_sections_missing`, `old_sets`, `more_animals`, `more_sections`, `ci_level`, `n_bootstrap`, `min_animals`. Hayvan ya da kesit kimliği ve hayvan/kesit bazında değer gitmez.
+
+Hatalar: ayrım yoksa `split_not_found` (3), aday ya da mevcut klasörde koşu yoksa `not_found` (3), elle ölçüm hataları `eval compare` ile aynı, hiçbir test kesiti eşleşmiyorsa `eval_no_match` (3).

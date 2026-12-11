@@ -225,7 +225,7 @@ def test_aggregate_outputs_for_ui(tmp_path: Path) -> None:
     assert res["heatmap"] is not None and res["prism"]
 
 
-def test_hitl_train_config(tmp_path: Path) -> None:
+def test_hitl_train_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ds = tmp_path / "ds"
     ds.mkdir()
     (ds / "dataset.json").write_text(json.dumps({
@@ -235,6 +235,11 @@ def test_hitl_train_config(tmp_path: Path) -> None:
     cfg = core.train_config(ds, base_model="cyto3", epochs=5, diameter_um=45.0,
                             base_config=Path(__file__).parents[1] / "configs" / "hitl_train.yaml")
     assert (cfg["stain"], cfg["organ"], cfg["epochs"], cfg["diameter_um"]) == ("laminin_csa", "quad", 5, 45.0)
+    for ver, lr in (("4.0.1", 1e-5), ("3.1.0", 0.1)):  # varsayilan kurulu cellpose surumune bagli
+        with monkeypatch.context() as m:
+            m.setattr("importlib.metadata.version", lambda _name, v=ver: v)
+            assert core.train_config(ds)["learning_rate"] == pytest.approx(lr)
+            assert core.train_config(ds, learning_rate=3e-4)["learning_rate"] == pytest.approx(3e-4)
 
 
 # ------------------------------------------------------------------ OS helpers

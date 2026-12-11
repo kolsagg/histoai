@@ -144,11 +144,6 @@ def resolved(key: str, default: Path | None) -> Path | None:
     return Path(v).expanduser() if v else default
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def _ollama_status() -> str:
-    return core.ollama_status()
-
-
 def need_project() -> None:
     st.info("Choose a **Project Folder** in the sidebar: every tab reads and writes inside it.")
 
@@ -182,7 +177,7 @@ def roi_teaching_panel(project: core.ProjectPaths) -> None:
             score = f"{t.final_score:.2f}" if isinstance(t.final_score, int | float) else "–"
             mscore = f"{t.memory_score:.2f}" if isinstance(t.memory_score, int | float) else "–"
             st.caption(f"`{t.section_id}` · score {score} (morphology/memory {mscore})  \n"
-                       f"Qwen-VL: **{t.qwen}**" + (f" · {t.qwen_reason}" if t.qwen_reason else "")
+                       f"decided by: **{t.method or 'rules'}**"
                        + (f"  \nsuspected: {t.reason}" if t.reason else ""))
             b1, b2 = st.columns(2)
             if b1.button("Approve Transverse ROI", key=f"roi_ok_{t.tile_id}", **WIDE):
@@ -442,11 +437,11 @@ with tab2:
     if sheet_ok and "wga_ib4" in (stains if stain == "all" else [stain]):
         smart = st.toggle("🧠 Smart ROI gate (wga_ib4): skip longitudinal / papillary / lumen / fold tiles before segmentation",
                           value=True, key="t2_smart_roi",
-                          help="Tissue tiles are scored by your ROI memory (tab 3) and Qwen-VL via Ollama; the model "
-                               "is unloaded before Cellpose starts. Uncertain tiles are kept and saved for review in "
+                          help="Tissue tiles are scored by a local classifier trained on your ROI clicks (tab 3; "
+                               "rule-based until enough clicks). Uncertain tiles are kept and saved for review in "
                                "02_hitl_crops/uncertain_tiles/.")
         if smart:
-            st.caption(f"{_ollama_status()} · ROI memory: {core.roi_memory_stats(P)['n'] if P else 0} examples")
+            st.caption(f"ROI memory: {core.roi_memory_stats(P)['n'] if P else 0} examples")
         else:
             overrides["wga_ib4"] = core.merge(overrides.get("wga_ib4", {}), {"use_smart_roi": False})
     if sheet_ok:
@@ -638,5 +633,60 @@ with tab4:
                     top = top.reindex(top.spearman_rho.abs().sort_values(ascending=False).index)
                     st.dataframe(top[["feature_ref", "feature_other", "n_animals", "spearman_rho", "spearman_q_bh"]]
                                  .head(15), hide_index=True, **WIDE)
+
+# ================================================================== proposals (#9): only here can one be approved
+with st.expander("Agent proposals (setting changes awaiting your approval)", expanded=False):
+    from histoai import proposals as prop_store
+
+    def _decide_cb(root: str, pid: str, ok: bool, shown: str) -> None:
+        try:
+            prop_store.decide(Path(root), pid, ok, run_id=prop_store.latest_run_id(Path(root)), shown=shown)
+        except Exception:  # noqa: BLE001 - bozuk ya da değişmiş öneri onaylanamaz
+            S["prop_error"] = pid
+
+    if S.pop("prop_error", None):
+        st.error("A proposal was invalid or changed after you saw it; it was not decided. Review it again.")
+    if not P:
+        st.info("Select a project folder first.")
+    else:
+        items = prop_store.list_proposals(P.root)
+        if not items:
+            st.caption("No proposals yet. The agent proposes with `histoai propose`; nothing changes until you approve.")
+        for it in reversed(items):
+            # ajanın yazdığı metin Markdown değil düz metin olarak gösterilir (enjeksiyon)
+            st.text(f"{it.get('id')} | {it.get('stain')} | {it.get('status')}")
+            st.json(it.get("diff"), expanded=True)
+            st.text(f"Why: {it.get('rationale')}")
+            if it.get("expected_effect"):
+                st.text(f"Expected effect: {it['expected_effect']}")
+            if it["status"] == prop_store.PENDING:
+                a, r = st.columns(2)
+                for col, ok, label in ((a, True, "Approve"), (r, False, "Reject")):
+                    # özet çizim anında bağlanır: tıklamada dosya yeniden okunsa da kullanıcının gördüğüne bağlı kalır
+                    col.button(label, key=f"prop_{label}_{it['id']}", on_click=_decide_cb,
+                               args=(str(P.root), it["id"], ok, prop_store.shown_hash(it)), **WIDE)
+            elif isinstance(it.get("decision"), dict):
+                st.text(f"Decided {it['decision'].get('at')} | run {it['decision'].get('run_id') or '-'}")
+            st.divider()
+
+# ================================================================== ROI classifier accuracy (#19)
+with st.expander("ROI classifier accuracy (animal-wise cross-validation)", expanded=False):
+    from histoai.roi_classifier import accuracy_from_memory
+
+    if not P:
+        st.info("Select a project folder first.")
+    else:
+        acc = accuracy_from_memory(P.crops_root)
+        if acc["method"] != "classifier":
+            st.info(f"Not enough labels yet: {acc['n_labels']} labels from {acc['n_animals']} animals. The rule-based "
+                    "gate is used until there are enough approve/reject clicks from at least 2 animals.")
+        else:
+            st.metric("Accuracy (pooled over folds)", f"{acc['accuracy']:.1%}")
+            st.write(f"{acc['n_labels']} labels, {acc['n_animals']} animals, {acc['n_folds']} folds. "
+                     "No animal is in both the training and test part of a fold.")
+            st.dataframe(pd.DataFrame(acc["folds"]).rename(columns={"accuracy": "fold accuracy", "n_test": "test tiles"}),
+                         hide_index=True, **WIDE)
+        if acc["n_unmapped"]:
+            st.caption(f"{acc['n_unmapped']} labels could not be tied to an animal and were left out.")
 
 st.sidebar.caption(f"python {sys.version.split()[0]}")

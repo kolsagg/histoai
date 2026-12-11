@@ -31,6 +31,7 @@ from histoai.io import ChannelMapper, open_image
 from histoai.metadata import SampleSheet
 from histoai.metadata.schema import Organ, normalise_token
 from histoai.plugins import available_plugins, get_plugin
+from histoai.project_permissions import write_deny_rules
 from histoai.qc.thumbnails import save_thumbnail
 
 IMAGE_SUFFIXES = (".lif", ".ome.tif", ".ome.tiff", ".tif", ".tiff")
@@ -406,7 +407,7 @@ def registered_models(stain: str | None = None) -> list[str]:
 # ------------------------------------------------------------------ commands
 def cli_cmd(*args: str | Path) -> list[str]:
     """The exact ``histoai`` command, run with this interpreter (works without the console script)."""
-    return [sys.executable, "-m", "histoai.cli", *[str(a) for a in args]]
+    return [sys.executable, "-m", "histoai.cli", *[a.as_posix() if isinstance(a, Path) else str(a) for a in args]]
 
 
 def analyze_cmd(sheet: Path, out: Path, stain: str = "all", params: Path | None = None, model: str | None = None,
@@ -533,7 +534,7 @@ def launch_detached(cmd: Sequence[str], log: Path) -> subprocess.Popen:
 
 # ------------------------------------------------------------------ project folder
 PROJECT_SUBDIRS = {"analysis": "01_analysis", "crops": "02_hitl_crops", "models": "03_models",
-                   "results": "04_results"}
+                   "results": "04_results", "manual": "05_manual"}
 
 
 @dataclass(frozen=True)
@@ -596,8 +597,9 @@ class ProjectPaths:
         return self.root / ".histoai"
 
     def ensure(self) -> ProjectPaths:
-        for d in (self.analysis, self.crops_root, self.models, self.results, self.internal):
+        for d in (*(self.root / v for v in PROJECT_SUBDIRS.values()), self.internal):
             d.mkdir(parents=True, exist_ok=True)
+        write_deny_rules(self.root, (v for k, v in PROJECT_SUBDIRS.items() if k != "models"))
         return self
 
     def stain_run(self, stain: str) -> Path | None:
@@ -728,10 +730,10 @@ def dot_plot_frame(master: pd.DataFrame, feature: str, groups: Sequence[str], se
 def open_folder_cmd(path: Path) -> list[str]:
     system = platform.system()
     if system == "Darwin":
-        return ["open", str(path)]
+        return ["open", Path(path).as_posix()]
     if system == "Windows":
         return ["explorer", str(path)]
-    return ["xdg-open", str(path)]
+    return ["xdg-open", Path(path).as_posix()]
 
 
 def open_folder(path: Path) -> None:
@@ -845,26 +847,9 @@ def train_config(dataset: Path, *, base_model: str = "cyto3", epochs: int = 100,
 
 
 # ------------------------------------------------------------------ Smart ROI teaching (tab 3)
-def ollama_status(model: str = "qwen3-vl:8b", url: str = "http://localhost:11434", timeout: float = 1.5) -> str:
-    """One line for the UI: is the local Ollama running and is ``model`` installed?"""
-    import urllib.request
-
-    try:
-        with urllib.request.urlopen(f"{url}/api/tags", timeout=timeout) as resp:
-            names = [m.get("name", "") for m in json.loads(resp.read().decode()).get("models", [])]
-    except Exception:  # noqa: BLE001
-        return "Ollama is not running: tiles are scored by the ROI memory only (start the Ollama app)"
-    if model and model in names:
-        return f"Qwen-VL referee ready ({model})"
-    vl = [n for n in names if any(k in n.lower() for k in ("qwen3-vl", "qwen2.5vl", "qwen2-vl", "llava", "minicpm-v"))]
-    if vl:
-        return f"{model} not installed; would fall back to {vl[0]} only if the model parameter is empty"
-    return f"Ollama runs but no vision model is installed: ollama pull {model}"
-
-
 def uncertain_tiles(project: ProjectPaths) -> pd.DataFrame:
     """Unreviewed tiles saved by the Smart ROI gate (``02_hitl_crops/uncertain_tiles``)."""
-    cols = ["tile_id", "section_id", "png", "json", "final_score", "memory_score", "reason", "qwen", "qwen_reason"]
+    cols = ["tile_id", "section_id", "png", "json", "final_score", "memory_score", "reason", "method"]
     d = project.uncertain_tiles
     rows = []
     for j in sorted(d.glob("*.json")) if d.is_dir() else []:
@@ -875,20 +860,10 @@ def uncertain_tiles(project: ProjectPaths) -> pd.DataFrame:
             rec = json.loads(j.read_text())
         except (OSError, ValueError):
             continue
-        qv = rec.get("qwen_verdict")
-        if isinstance(qv, dict) and "error" not in qv and "is_valid_transverse_roi" in qv:
-            conf = qv.get("confidence")
-            qwen = ("transverse" if qv["is_valid_transverse_roi"] else "artifact") + (
-                f" ({float(conf):.2f})" if isinstance(conf, int | float) else "")
-            arts = ", ".join(str(a) for a in qv.get("artifacts") or [])
-            qreason = (f"{arts}: " if arts else "") + str(qv.get("reason", ""))
-        else:
-            qwen = "no answer" if isinstance(qv, dict) else "not asked"
-            qreason = str(qv.get("error", ""))[:120] if isinstance(qv, dict) else ""
         rows.append({"tile_id": rec.get("tile_id", j.stem), "section_id": rec.get("section_id", ""),
                      "png": png, "json": j, "final_score": rec.get("final_score"),
                      "memory_score": rec.get("memory_score"), "reason": rec.get("reason") or "",
-                     "qwen": qwen, "qwen_reason": qreason})
+                     "method": rec.get("method") or ""})
     return pd.DataFrame(rows, columns=cols)
 
 

@@ -9,3 +9,19 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 ```
 
 ## Kayıt
+
+- `histoai status` (src/histoai/agent/status.py) -> analyze çıktı dosyaları (core/engine.py: `params_<boya>.json`, `_runs/analyze_run_*.json` içindeki `parameters.n_sections` / `failed_sections`, qc/live_progress.py `live_progress.json` durumları)
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_agent_cli.py -k "finished_run or failed_run or running_run or failed_sections"
+  bozuksa: status.py içindeki dosya adlarını ve durum değerlerini motordaki yeni adlarla eşitle; testi değiştirme
+- `--json` kipi günlük klasörü (src/histoai/agent/json_mode.py `LOG_DIR`) -> proje düzeni (src/histoai/ui/core.py `PROJECT_SUBDIRS["analysis"]`, izin dosyası bu klasörü ajana kapatır)
+  kontrol: grep -q '"analysis": "01_analysis"' src/histoai/ui/core.py && grep -q 'LOG_DIR = "01_analysis"' src/histoai/agent/json_mode.py
+  bozuksa: LOG_DIR'i yeni analiz klasörü adına çek; günlük dosyası izin dosyasının kapattığı bir klasörde kalmalı
+- Öneri kimliği ve durum kalıbı (src/histoai/agent/view.py `PROPOSAL_ID`, `PROPOSAL_STATUS`) -> öneri deposu (src/histoai/proposals/store.py `ID_RE`, `STATUSES`)
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_proposals.py -k "propose_json or proposals_json"
+  bozuksa: iki tarafı eşitle; kalıp uymazsa alan ajan çıktısından sessizce düşer
+- Eval ölçüm -> program sütunu eşlemesi (src/histoai/eval/tables.py `PROGRAM_COLUMNS`) -> eklentilerin kesit tablosu sütun adları (`plugins/*` `key_metrics` / `ratio_metrics`); bir sütun yeniden adlandırılırsa o ölçüm `eval compare`de sessizce eşleşmez
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -c "from histoai.eval.tables import PROGRAM_COLUMNS as P; from histoai.plugins import available_plugins as a; cols={c for p in a().values() for c in (*p.key_metrics, *p.ratio_metrics)}; bad=set(P.values())-cols; print(bad or 'ok'); raise SystemExit(bool(bad))"
+  bozuksa: PROGRAM_COLUMNS değerini eklentinin yeni sütun adına çek; eklentiyi eval için geri adlandırma
+- Kapı dosyaları (src/histoai/eval/split.py `split.json`, eval/gate.py `gate_sets.json`; hayvan ve kesit kimliği içerir) -> proje düzeni `PROJECT_SUBDIRS["manual"]` (`05_manual`) ve izin dosyası (ui/core.py `write_deny_rules`, models dışındaki klasörleri ajana kapatır); klasör adı ya da deny kuralı değişirse ayrım dosyası ajana açılır
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_eval_gate.py -k denied_to_the_agent
+  bozuksa: kapı dosyalarını yine deny kuralı olan bir klasöre yaz (`_project()` `05_manual`i verir); testi değiştirme

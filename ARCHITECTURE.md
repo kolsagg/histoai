@@ -13,13 +13,16 @@ Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve h
 | `metadata/` | `SampleSheet` / `SampleRecord` (CSV/YAML), hayvan ve kesit doğrulaması | pydantic | `core/engine` |
 | `core/` | ayarlar, cihaz seçimi (MPS/CUDA/CPU), provenance (koşu kaydı), karolama (`tiling.py`), motor (`engine.py`), renk matematiği (`color.py`) | numpy, scipy, dask | `plugins/`, `qc/` |
 | `plugins/` | boya başına analiz: `wga_ib4`, `sirius_red`, `laminin_csa`, `adipocyte_area`; kayıt defteri `registry.py`, ortak mozaik tabanı `mosaic_base.py` | scikit-image, isteğe bağlı Cellpose | `core/engine`, `smart_roi` |
-| `plugins/wga_ib4/roi_gate.py` + `smart_roi.py` | ROI kapısı: karoyu analize alıp almamaya karar verir; Ollama `qwen3-vl:8b` + `roi_memory.json` (koddan çıkarıldı: kapı varsayılan açık) | Ollama HTTP | `plugins/wga_ib4` |
+| `plugins/wga_ib4/roi_gate.py` + `smart_roi.py` | ROI kapısı: karoyu analize alıp almamaya karar verir; yerel scikit-learn sınıflandırıcı (`roi_classifier.py`, `roi_memory.json` tıklamalarından; az etikette kural tabanlı) | scikit-learn | `plugins/wga_ib4` |
 | `qc/` | kalibre ölçek çubuklu QC görselleri, küçük resimler, canlı ilerleme | pillow | `core/engine` |
 | `aggregate/` | kesit -> hayvan (`animal.py`), çok organlı master tablo, Prism CSV, korelasyonlar (`master.py`, `export.py`) | pandas, pyarrow | `plugins/` çıktıları |
 | `hitl/` | kırpık dışa aktarma, hayvan bazlı train/val bölme, Cellpose eğitimi/eval, model kayıt defteri (`models/<stain>/<organ>/vNNN/`), Napari widget'ları | cellpose, torch, napari | `plugins/`, `models/` |
 | `ui/` | Streamlit sayfası (`app.py`) + başsız UI mantığı (`core.py`, koddan çıkarıldı: README'ye göre) | streamlit | CLI komutları |
 | `fixtures/` | doğruluk referanslı sentetik kesitler (testler ve demo) | numpy | `tests/` |
-| `cli.py` | `histoai` komutları: inspect, sheet, analyze, aggregate, convert, fixtures, hitl, ui, plugins, device | typer | hepsi |
+| `agent/` | ajan (Claude Code) sözleşmesi: `--json` zarfı, sabit çıkış kodları, izin listeli ajan görünümü (`view.py` `VIEWS`, gizlilik tek noktada), `--json` kipinde stderr'in `01_analysis/agent.log`'a yönlendirilmesi, `status` durum okuyucu; belge `docs/agent-cli.md` | typer | `cli.py`, koşu klasörleri |
+| `proposals/` | ajanın ayar önerileri: `.histoai/proposals/<id>.json`; yalnız UI (`decide`) onaylar/reddeder, CLI onaylayamaz, analiz bu dosyaları okumaz | pydantic | `cli.py` (propose, proposals), `ui/app.py` |
+| `eval/` | programın kesit tablosunu araştırmacının elle ölçümüyle karşılaştırır; görüntü görmez, yalnız tablo alır: `metrics.py` (`agreement`: ölçüm başına Bland-Altman sapma ve uyum aralığı, Lin CCC, yüzde hata, n), `tables.py` (elle ölçüm okuma, `columns.yaml` sütun eşleme, program sütunları `PROGRAM_COLUMNS`, eşleştirme), `project.py` (`05_manual/` şablonu ve tam tablolar; ajana yalnız toplamlar), `split.py` (dondurulmuş hayvan ayrımı `05_manual/split.json`), `gate.py` (kapı: test hayvanları üzerinde eşli bootstrap-t, tekrar farkı çıtası, eski onaylı setler `05_manual/gate_sets.json`) | pandas, numpy | `cli.py` (eval), `agent/view.py` |
+| `cli.py` | `histoai` komutları: inspect, sheet, analyze, aggregate, convert, fixtures, hitl, ui, plugins, device, status | typer | hepsi |
 
 ## Data
 - Girdi: `.lif` dosyaları ve örnek tablosu (CSV); disk üzerinde yerinde okunur. Çıktı klasörü `HISTOAI_OUTPUT_DIR` ile (harici diske) yönlendirilebilir.
@@ -32,13 +35,13 @@ Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve h
 Arkadaşın Mac'inde yerel venv (`pip install -e ".[lif,dev,ml,gui,ui]"`). Dağıtım yok; değişiklik repodan çekilerek ulaşır (koddan çıkarıldı). Geri alma: git. Bu kopya Windows'ta `~/dev/histoai` (çalışma kopyası), özel GitHub reposu kolsagg/histoai.
 
 ## Build vs buy
-- Hazır: bioio/readlif (okuma), Cellpose (isteğe bağlı segmentasyon), Napari (inceleme), Streamlit (arayüz), Ollama (yerel LLM).
+- Hazır: bioio/readlif (okuma), Cellpose (isteğe bağlı segmentasyon), Napari (inceleme), Streamlit (arayüz).
 - Kendi yazılan: karolama motoru, boya eklentileri, birleştirme, HITL akışı, Prism/korelasyon çıktıları.
 
 ## Deferred / planned
 - P1: eval sistemi, programın çıktısı ile elle ölçümün karşılaştırılması ve kapı.
 - P2: inceleme raporundaki hata düzeltmeleri (reports/2026-12-11-histoai-inceleme.md).
 - P3: Qwen kapısının yerine kullanıcı tıklamalarından eğitilen küçük yerel sınıflandırıcı (O1).
-- P4: ajan CLI: `--json`, çıkış kodları, status/explain, propose.
+- P4: ajan CLI: `--json` zarfı, çıkış kodları ve `status` hazır (`agent/`); explain, propose, eval komutları planlı.
 - P5: arayüz sayfaları, arkadaşın gözden geçirmesi için.
 - P6: küçük skill ve learnings.md.

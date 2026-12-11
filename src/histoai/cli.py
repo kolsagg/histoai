@@ -12,6 +12,7 @@ from typing import Annotated
 
 import dask
 import typer
+from typer.core import TyperGroup
 
 from histoai.core.device import select_device
 from histoai.core.provenance import RunRecord
@@ -20,7 +21,21 @@ from histoai.io import ChannelMapper, SeriesInfo, open_image
 from histoai.io.export import write_ome_zarr
 from histoai.qc import save_thumbnail
 
-app = typer.Typer(add_completion=False, no_args_is_help=True,
+
+class _AgentGroup(TyperGroup):
+    """``--json`` kipinde argüman hataları da zarf olur, stderr boş kalır (histoai.agent.json_mode)."""
+
+    def main(self, args=None, prog_name=None, complete_var=None, standalone_mode=True, **extra):
+        argv = list(sys.argv[1:] if args is None else args)
+        if "--json" not in argv:
+            return super().main(args, prog_name, complete_var, standalone_mode, **extra)
+        from histoai.agent.json_mode import json_main
+
+        command = argv[0] if argv and argv[0] in self.commands else "unknown"  # ajana yalnız kayıtlı komut adı
+        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command)
+
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, cls=_AgentGroup,
                   help="HistoAI: reproducible histology quantification.")
 sheet_app = typer.Typer(no_args_is_help=True, help="Sample sheet tools.")
 app.add_typer(sheet_app, name="sheet")
@@ -480,6 +495,130 @@ def device(prefer: str = "auto") -> None:
                f"python {sys.version.split()[0]}; cpus {os.cpu_count()}")
 
 
+# --------------------------------------------------------------------------- agent (--json)
+JsonOpt = Annotated[bool, typer.Option("--json", help="Agent mode: one JSON envelope on stdout, logs on "
+                                       "stderr, fixed exit codes (docs/agent-cli.md).")]
+
+
+@app.command()
+def status(
+    path: Annotated[Path, typer.Argument(help="Project folder or `histoai analyze --out` folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """State of the analysis runs (running / done / failed), sections processed and duration."""
+    from histoai.agent import AgentError, collect_status, run_json
+
+    if json_out:
+        run_json("status", lambda: collect_status(path))
+    try:
+        runs = collect_status(path)["runs"]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for r in runs:
+        failed = f"  failed at {r['failed_section']}" if r.get("failed_section") else ""
+        typer.echo(f"{r['stain']}: {r['state']}  {r['sections_done']}/{r['sections_total']} sections  "
+                   f"{r['duration_s']}s  {r['run_id'] or ''}{failed}")
+
+
+# --------------------------------------------------------------------------- öneri akışı (#9)
+def _proposal_view(p: dict) -> dict:
+    return {"proposal_id": p["id"], "status": p["status"], "stain": p["stain"],
+            "changed_keys": list(p["diff"]), "n_changes": len(p["diff"])}
+
+
+@app.command()
+def propose(
+    set_: Annotated[list[str], typer.Option("--set", help="Setting change KEY=VALUE (dotted key of the stain's "
+                                            "parameter model, VALUE as JSON), repeatable")],
+    rationale: Annotated[str, typer.Option(help="Why this change")],
+    expected: Annotated[str, typer.Option(help="Expected effect")] = "",
+    stain: Annotated[str, typer.Option(help="Plugin key (see `histoai plugins`)")] = "wga_ib4",
+    path: Annotated[Path, typer.Option(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Propose a setting change. Writes a pending proposal file; it never changes any setting.
+    Only the researcher can approve it, in the UI (exit code 5 = awaiting approval)."""
+    from histoai.agent import AgentError, ExitCode, run_json
+    from histoai.proposals import create_proposal
+
+    def go() -> tuple:
+        values = {}
+        for item in set_:
+            key, sep, raw = item.partition("=")
+            if not sep:
+                raise AgentError("invalid_proposal")
+            try:
+                values[key] = json.loads(raw)
+            except ValueError:
+                values[key] = raw
+        p = create_proposal(path, stain, values, rationale, expected)
+        return _proposal_view(p), None, ExitCode.AWAITING_APPROVAL
+
+    if json_out:
+        run_json("propose", go)
+    try:
+        p = go()[0]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"{p['proposal_id']}: {p['status']} ({', '.join(p['changed_keys'])}); approve it in the UI")
+    raise typer.Exit(int(ExitCode.AWAITING_APPROVAL))
+
+
+@app.command()
+def proposals(
+    path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """List the setting proposals and their status (bekliyor, onaylandı, reddedildi, kapıdan geçti, kapıda kaldı)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.proposals import STATUSES, list_proposals
+
+    def go() -> dict:
+        if not path.is_dir():
+            raise AgentError("project_not_found")
+        items = [_proposal_view(p) for p in list_proposals(path)]
+        return {"proposals": items, "counts": {s: sum(i["status"] == s for i in items) for s in STATUSES}}
+
+    if json_out:
+        run_json("proposals", go)
+    try:
+        items = go()["proposals"]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for i in items:
+        typer.echo(f"{i['proposal_id']}: {i['status']}  {', '.join(i['changed_keys'])}")
+
+
+@app.command("roi-accuracy")
+def roi_accuracy(
+    path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """ROI classifier accuracy by animal-wise cross-validation (totals only)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.roi_classifier import accuracy_from_memory
+    from histoai.ui.core import ProjectPaths
+
+    def go() -> dict:
+        if not path.is_dir():
+            raise AgentError("project_not_found")
+        r = accuracy_from_memory(ProjectPaths(path).crops_root)
+        return {k: r[k] for k in ("method", "accuracy", "n_labels", "n_animals", "n_folds")}
+
+    if json_out:
+        run_json("roi-accuracy", go)
+    try:
+        r = go()
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    acc = "-" if r["accuracy"] is None else f"{r['accuracy']:.3f}"
+    typer.echo(f"{r['method']}: accuracy {acc} ({r['n_labels']} labels, {r['n_animals']} animals, {r['n_folds']} folds)")
+
+
 # --------------------------------------------------------------------------- ui
 UI_THEME = {"theme.base": "dark", "theme.primaryColor": "#4FC3F7", "theme.backgroundColor": "#0E1117",
             "theme.secondaryBackgroundColor": "#1A1F2B", "theme.textColor": "#E6E6E6"}
@@ -511,6 +650,120 @@ def ui(
         raise typer.Exit(2)
     typer.echo(f"HistoAI UI on http://localhost:{port}  (Ctrl+C to stop)")
     raise typer.Exit(subprocess.call(ui_command(port, browser, theme)))
+
+
+# --------------------------------------------------------------------------- eval
+eval_app = typer.Typer(no_args_is_help=True, help="Compare the program with the researcher's manual measurements.")
+app.add_typer(eval_app, name="eval")
+ProjectArg = Annotated[Path, typer.Argument(help="Project folder")]
+
+
+@eval_app.command("template")
+def eval_template(path: ProjectArg = Path("."), json_out: JsonOpt = False) -> None:
+    """Empty manual measurement table (05_manual/manual_measurements.csv: hayvan, kesit, ölçüm, değer,
+    tekrar) and its column map (05_manual/columns.yaml). Existing files are never overwritten."""
+    from histoai.agent import run_json
+    from histoai.eval.project import write_template
+
+    if json_out:
+        run_json("eval template", lambda: write_template(path))
+    out = write_template(path)
+    for p in out["written"]:
+        typer.echo(f"wrote {p}")
+    if not out["written"]:
+        typer.echo("Template files already exist; nothing written.")
+
+
+@eval_app.command("compare")
+def eval_compare(
+    path: ProjectArg = Path("."),
+    manual: Annotated[Path | None, typer.Option(help="Manual table (default: 05_manual/manual_measurements.csv)")] = None,
+    column_map: Annotated[Path | None, typer.Option("--map", help="Column map (default: 05_manual/columns.yaml)")] = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Program vs manual per measurement: bias, 95% limits of agreement (Bland-Altman), Lin CCC, percent
+    error, n. Full per-section tables go to 05_manual/compare_sections.csv and compare_metrics.csv."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.project import compare_project
+
+    if json_out:
+        run_json("eval compare", lambda: compare_project(path, manual, column_map))
+    try:
+        out = compare_project(path, manual, column_map)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for r in out["measurements"]:
+        f = {k: "n/a" if v is None else f"{v:.4g}" for k, v in r.items() if isinstance(v, float | None)}
+        typer.echo(f"{r['measurement']}: n={r['n_sections']} sections / {r['n_animals']} animals  bias={f['bias']}  "
+                   f"LoA=[{f['loa_low']}, {f['loa_high']}]  CCC={f['ccc']}  r={f['pearson_r']}  "
+                   f"error={f['percent_error']}%  ({r['direction']})")
+    typer.echo(f"{out['manual_rows_unused']} manual rows unmatched; tables: {', '.join(map(str, out['tables']))}")
+
+
+@eval_app.command("split")
+def eval_split(
+    path: ProjectArg = Path("."),
+    manual: Annotated[Path | None, typer.Option(help="Manual table (default: 05_manual/manual_measurements.csv)")] = None,
+    column_map: Annotated[Path | None, typer.Option("--map", help="Column map (default: 05_manual/columns.yaml)")] = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Freeze the animal-level tuning/test split (05_manual/split.json) of the manually measured animals.
+    Created once; later calls never move an animal, new animals are added by a seeded hash."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.split import split_project
+
+    if json_out:
+        run_json("eval split", lambda: split_project(path, manual, column_map))
+    try:
+        out = split_project(path, manual, column_map)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"split {out['state']}: {out['n_tune']} tuning / {out['n_test']} test animals "
+               f"({out['n_added']} added, seed {out['seed']})")
+
+
+@eval_app.command("gate")
+def eval_gate(
+    path: ProjectArg = Path("."),
+    candidate: Annotated[Path, typer.Option(help="Analysis folder of the candidate (its sections.csv)")] = ...,
+    current: Annotated[Path, typer.Option(help="Analysis folder of the current setting (its sections.csv)")] = ...,
+    manual: Annotated[Path | None, typer.Option(help="Manual table (default: 05_manual/manual_measurements.csv)")] = None,
+    column_map: Annotated[Path | None, typer.Option("--map", help="Column map (default: 05_manual/columns.yaml)")] = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Gate: is the candidate better than the current result beyond noise on the frozen test animals?
+    Paired bootstrap over animals; decision geçti (exit 0), kaldı or veri yetmiyor (exit 4)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.gate import gate_exit_code, gate_project
+
+    def run() -> tuple:
+        out = gate_project(path, candidate, current, manual, column_map)
+        return out, None, gate_exit_code(out)
+
+    if json_out:
+        run_json("eval gate", run)
+    try:
+        out, _, code = run()
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"gate: {out['decision']} ({', '.join(out['reasons'])}); {out['n_test_animals']} test animals, "
+               f"{out['ci_level']:.1%} CI, {out['n_sections_missing']} candidate sections missing")
+    for r in out["measurements"]:
+        if r["change"] == "too_few_animals":
+            typer.echo(f"  {r['measurement']}: too few animals ({r['n_animals']} < {out['min_animals']})")
+            continue
+        bar = "" if r["threshold"] is None else f", replicate bar {r['threshold']:.3g}%"
+        typer.echo(f"  {r['measurement']}: {r['change']}  error {r['current_error']:.3g}% -> "
+                   f"{r['candidate_error']:.3g}%  diff CI [{r['ci_low']:.3g}, {r['ci_high']:.3g}]  "
+                   f"({r['direction']}{bar})")
+    old = out["old_sets"]
+    typer.echo(f"old approved sets: {old['n_sets']} ({old['n_checked']} checked, {old['n_worse']} worse)")
+    if out["more_animals"] is not None:
+        typer.echo(f"need about {out['more_animals']} more animals (~{out['more_sections']} sections) measured by hand")
+    raise typer.Exit(int(code))
 
 
 if __name__ == "__main__":
