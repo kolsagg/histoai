@@ -135,3 +135,23 @@ Karar (`decision`) ve gerekçe (`reasons`):
 `summary` (ajana yalnız bunlar gider): `decision`, `reasons`, `measurements[]` (`measurement`, `n_animals`, `n_sections`, `current_error`, `candidate_error` (hayvanlar üzerinden ortalama çıta üstü yüzde hata; 6'dan az hayvanda yazılmaz), `ci_low`, `ci_high` (yüzde puan), `change`, `direction` (aday `over` / `under` ölçüyor), `threshold`, `more_test_animals`), `n_test_animals`, `n_unassigned_animals` (elle ölçülmüş ama ayrıma eklenmemiş hayvan: `eval split` çalıştırılmalı), `n_sections_missing`, `old_sets`, `more_animals`, `more_sections`, `ci_level`, `n_bootstrap`, `min_animals`. Hayvan ya da kesit kimliği ve hayvan/kesit bazında değer gitmez.
 
 Hatalar: ayrım yoksa `split_not_found` (3), aday ya da mevcut klasörde koşu yoksa `not_found` (3), elle ölçüm hataları `eval compare` ile aynı, hiçbir test kesiti eşleşmiyorsa `eval_no_match` (3).
+
+### `histoai eval points [PROJE] [--tolerance-um 3.0] --json`
+
+Kapiller nokta işaretleme eval'i (görüntü okumaz). Araştırmacı damarları `05_manual/capillary_points.csv`ye yazar: sütunlar `hayvan, kesit, x_um, y_um`, her satır bir damar, koordinat µm ve kesit koordinatında (programın `capillaries.csv` içindeki `centroid_x_um/centroid_y_um` ile aynı eksen). Program noktaları koşuların `<hayvan>/<kesit klasörü>/capillaries.csv` dosyasındaki `counted` satırlarıdır; aynı kesit birden çok koşuda varsa en son yazılan koşu. Kod: `src/histoai/eval/points.py`.
+
+- Eşleme bire birdir: mesafesi `tolerance_um` (varsayılan 3 µm, kapiller çapı ~5 µm) içindeki çiftler arasında Hungarian (`scipy.optimize.linear_sum_assignment`; önce en çok eşleşme, sonra en küçük toplam mesafe).
+- TP = eşleşen, FP = eşleşmeyen program noktası, FN = eşleşmeyen işaret. `f1 = 2TP / (2TP + FP + FN)` (bütün kesitlerin toplamından, mikro). `count_error_percent` = kesit başına `|program - elle| / elle * 100` ortalaması; `direction` toplamda program fazla (`over`) ya da eksik (`under`) sayıyor.
+- Nokta tablosunda olup koşularda bulunmayan kesit atlanır (`n_sections_missing`). Kesit bazında tam tablo `05_manual/points_sections.csv`ye yazılır.
+
+`summary`: `n_sections`, `n_animals`, `n_sections_missing`, `tp`, `fp`, `fn`, `tolerance_um`, `f1`, `count_error_percent`, `direction`. Hatalar: nokta tablosu yoksa `points_not_found` (3), okunamıyorsa `points_bad_format` (2), hiçbir kesit eşleşmezse `eval_no_match` (3).
+
+### `histoai eval suggest [PROJE] [--n 10] --json`
+
+Elle ölçülmesi en faydalı kesitler: `n` kesitin yaklaşık %70'i hatalı görünen, %30'u rastgele. Kod: `src/histoai/eval/suggest.py`, kodlar `src/histoai/eval/codes.py`.
+
+- "Hatalı görünen" elle veri gerektirmez: koşuda hata veren ya da ölçümü boş kalan kesit en üstte, sonra kesitin koşu dağılımına göre en uç ölçümü (sağlam z: `|x - medyan| / (1.4826 MAD)`). Rastgele pay kalan kesitlerden sabit tohumla (`seed`) seçilir: aynı girdi aynı listeyi verir.
+- Elle ölçülmüş kesitler çıkarılır. Ayrım (`split.json`) varsa yalnız ayarlama hayvanlarının kesitleri önerilir (`scope: tune`); "hatalı görünen" seçmek önyargılıdır, test hayvanı seçilirse kapı kararı şişer. Ayrıma henüz eklenmemiş ve ayrımın özetiyle test'e düşecek hayvan da çıkarılır. Ayrım yoksa `scope: all`.
+- Kod `kesit-NN`: sıralı benzersiz (hayvan, kesit) çiftlerinde 1 tabanlı sıra (`code_table`). Gerçek adlı tam liste `05_manual/suggested_sections.csv`de (`code, reason, animal_id, section_id, score`); UI'da "Sections worth measuring by hand" bölümünde görünür.
+
+`summary`: `sections[]` (`code`, `reason`: `looks_wrong` / `random`), `n_suggested`, `n_looks_wrong`, `n_random`, `n_candidates`, `n_already_measured`, `scope`, `seed`. Hata: koşu yoksa `not_found` (3).

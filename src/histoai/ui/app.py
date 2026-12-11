@@ -689,4 +689,22 @@ with st.expander("ROI classifier accuracy (animal-wise cross-validation)", expan
         if acc["n_unmapped"]:
             st.caption(f"{acc['n_unmapped']} labels could not be tied to an animal and were left out.")
 
+# ================================================================== sections worth measuring by hand (#8)
+with st.expander("Sections worth measuring by hand (suggested)", expanded=False):
+    if not P:
+        st.info("Select a project folder first.")
+    else:
+        sug_path = P.root / "05_manual" / "suggested_sections.csv"
+        if st.button("Suggest sections", key="sug_run", **WIDE):
+            from histoai.eval.suggest import suggest_project
+
+            try:
+                suggest_project(P.root)
+            except Exception as e:  # noqa: BLE001 - analiz ya da tablo eksikse nedeni göster
+                st.error(f"Could not suggest sections: {getattr(e, 'message', type(e).__name__)}")
+        if sug_path.is_file():
+            st.caption("About 70% look wrong (failed, empty or outlier), about 30% random. The agent only sees the "
+                       "codes; real names are shown here.")
+            st.dataframe(pd.read_csv(sug_path).drop(columns=["score"]), hide_index=True, **WIDE)
+
 st.sidebar.caption(f"python {sys.version.split()[0]}")
