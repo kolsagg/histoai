@@ -21,3 +21,17 @@ Arkadaşımın fare kalp/kas/yağ histoloji mikroskop görüntülerini sayısal 
 
 ## Definition of done
 Tests with pass criteria set by the user, not by the agent. No tests written merely to pass. Show evidence (test output, diff) before claiming done, and write it on the DONE.md line.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`kolsagg/histoai`), via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
