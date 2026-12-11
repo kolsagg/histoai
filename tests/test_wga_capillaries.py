@@ -7,6 +7,8 @@ import dask.array as da
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.optimize import linear_sum_assignment
+from scipy.spatial.distance import cdist
 
 from histoai.fixtures import SectionParams, generate_wga_ib4_section
 from histoai.io.models import ChannelInfo, PixelSize, SeriesInfo
@@ -116,3 +118,28 @@ def test_large_vessel_is_not_cut_into_capillaries(vessels) -> None:
     for cy, cx, d, _gap in VESSELS:
         inside = np.hypot(caps.centroid_y_px - cy, caps.centroid_x_px - cx) * PX <= d / 2 + 1.0
         assert not inside.any(), (d, _gap)  # damar içinde hiçbir kapiller adayı (sayılan ya da atılan) yok
+
+
+def test_known_capillary_count_next_to_large_vessels(vessels) -> None:
+    """Bilinen kapiller merkezleri (fikstür): damarlar varken her biri bir kez bulunur, fazlası yok.
+
+    Değerlendirme bölgesi: kenardan 20 µm içeri ve boyanan damarların 3.5 µm dışı (orada kapiller silindi)."""
+    s, res = vessels
+    caps, edge = res.tables["capillaries"], s.image.shape[1] * PX
+
+    def zone(yx: np.ndarray) -> np.ndarray:
+        ok = (yx.min(1) >= 20) & (yx.max(1) <= edge - 20)
+        for cy, cx, d, _ in VESSELS:
+            ok &= np.hypot(yx[:, 0] - cy * PX, yx[:, 1] - cx * PX) > d / 2 + 3.5
+        return ok
+
+    gt = s.capillaries_um[zone(s.capillaries_um)]
+    for col in ("kept", "counted"):
+        det = caps.loc[caps[col], ["centroid_y_um", "centroid_x_um"]].to_numpy()
+        det = det[zone(det)]
+        dm = cdist(gt, det)
+        r, c = linear_sum_assignment(dm)
+        tp = int((dm[r, c] <= 2.5).sum())
+        assert tp == len(det), col  # sayılan her kapiller gerçek bir kapillere 2.5 µm içinde eşleşir
+        if col == "kept":
+            assert len(gt) >= 250 and tp == len(gt)  # dedektör bilinen sayıyı tam bulur
