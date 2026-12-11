@@ -413,9 +413,11 @@ class CapillaryDetector(BlobDetector):
        structures narrower than ~12 µm (5 µm capillaries), removes diffuse background and
        the broad signal of large vessels;
     2. Otsu threshold (per section, calibration tiles) on the top-hat signal;
-    3. connected components with a hole-filled equivalent diameter above
-       ``max_equivalent_diameter_um`` (14 µm: arteriole/venule endothelial rings, which the
-       distance split would otherwise chop into capillary-sized pieces) or an aspect ratio
+    3. connected components with a vessel diameter above ``max_equivalent_diameter_um``
+       (14 µm, Q-VAT capillary/large-vessel separation; diameter = largest disk inscribed in the
+       component's convex hull, :func:`vessel_diameter_px`, so open C-shaped arcs count with their
+       lumen: arteriole/venule endothelium, which the distance split would otherwise chop into
+       capillary-sized pieces) or an aspect ratio
        above ``max_component_aspect_ratio`` (longitudinal streaks) are removed;
     4. hollow-ring branch (``hollow_rings``): perfused open-lumen capillaries are bright IB4
        rings (4-13 µm outer diameter) with a dark lumen, which the solid branch misses. Local
@@ -518,15 +520,26 @@ class CapillaryDetector(BlobDetector):
         if not mask.any():
             return mask
         lab, _ = ndi.label(mask)
-        t = regionprops_table(lab, properties=("label", "area_filled"))
-        eqd = np.sqrt(4 * t["area_filled"] / math.pi)
         bad = np.zeros(lab.max() + 1, bool)
-        bad[t["label"][eqd > self.max_eqd_px]] = True
+        for reg in regionprops(lab):
+            y0, x0, y1, x1 = reg.bbox
+            # içe çizilen dairenin çapı en kısa kutu kenarını aşamaz: küçük bileşenlerde zarf hesaplanmaz
+            if min(y1 - y0, x1 - x0) > self.max_eqd_px:
+                bad[reg.label] = vessel_diameter_px(reg.image_convex) > self.max_eqd_px
         return mask & ~bad[lab]
 
     def describe(self) -> dict[str, Any]:
         return {"ib4_threshold": self.threshold, "ib4_tophat_radius_um": self.tophat_px * self.px,
                 "ib4_hollow_rings": self.p.hollow_rings}
+
+
+def vessel_diameter_px(obj: np.ndarray) -> float:
+    """Q-VAT tarzı damar çapı (piksel): bileşenin dışbükey zarfına çizilen en büyük dairenin çapı.
+
+    Q-VAT çapı, lümeni doldurulmuş damar maskesinin yerel kalınlığıdır; dışbükey zarf açık
+    C biçimli endotel yaylarının lümenini de doldurur, kapiller ve yan yana kapiller zincirleri
+    ise kendi genişliğinde kalır."""
+    return 2.0 * float(ndi.distance_transform_edt(np.pad(obj, 1)).max())
 
 
 def capillary_detector(p: CapillaryParams, index: int, pixel_um: float) -> CapillaryDetector:
