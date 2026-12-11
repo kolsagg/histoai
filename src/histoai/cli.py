@@ -480,6 +480,32 @@ def device(prefer: str = "auto") -> None:
                f"python {sys.version.split()[0]}; cpus {os.cpu_count()}")
 
 
+# --------------------------------------------------------------------------- agent (--json)
+JsonOpt = Annotated[bool, typer.Option("--json", help="Agent mode: one JSON envelope on stdout, logs on "
+                                       "stderr, fixed exit codes (docs/agent-cli.md).")]
+
+
+@app.command()
+def status(
+    path: Annotated[Path, typer.Argument(help="Project folder or `histoai analyze --out` folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """State of the analysis runs (running / done / failed), sections processed and duration."""
+    from histoai.agent import AgentError, collect_status, run_json
+
+    if json_out:
+        run_json("status", lambda: collect_status(path))
+    try:
+        runs = collect_status(path)["runs"]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for r in runs:
+        failed = f"  failed at {r['failed_section']}" if r.get("failed_section") else ""
+        typer.echo(f"{r['stain']}: {r['state']}  {r['sections_done']}/{r['sections_total']} sections  "
+                   f"{r['duration_s']}s  {r['run_id'] or ''}{failed}")
+
+
 # --------------------------------------------------------------------------- ui
 UI_THEME = {"theme.base": "dark", "theme.primaryColor": "#4FC3F7", "theme.backgroundColor": "#0E1117",
             "theme.secondaryBackgroundColor": "#1A1F2B", "theme.textColor": "#E6E6E6"}
