@@ -162,6 +162,17 @@ def test_import_from_separate_masks_dir(crops: Path, tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------ metrics
+def test_match_instances_nonsequential_labels() -> None:
+    gt = np.zeros((40, 40), np.int32)
+    gt[2:12, 2:12], gt[20:30, 20:30], gt[2:12, 25:35] = 1, 5, 9  # bosluklu etiketler
+    pred = np.zeros_like(gt)
+    pred[2:12, 2:12], pred[20:30, 20:30], pred[35:39, 35:39] = 3, 7, 20
+    r = match_instances(gt, pred)
+    assert (r["n_gt"], r["n_pred"]) == (3, 3)
+    assert (r["tp"], r["fp"], r["fn"]) == (2, 1, 1)
+    assert r["f1"] == pytest.approx(2 * 2 / (2 * 2 + 2))
+
+
 def test_match_instances() -> None:
     gt = np.zeros((40, 40), np.int32)
     gt[2:12, 2:12], gt[20:30, 20:30], gt[2:12, 25:35] = 1, 2, 3

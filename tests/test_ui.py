@@ -235,6 +235,8 @@ def test_hitl_train_config(tmp_path: Path) -> None:
     cfg = core.train_config(ds, base_model="cyto3", epochs=5, diameter_um=45.0,
                             base_config=Path(__file__).parents[1] / "configs" / "hitl_train.yaml")
     assert (cfg["stain"], cfg["organ"], cfg["epochs"], cfg["diameter_um"]) == ("laminin_csa", "quad", 5, 45.0)
+    assert cfg["learning_rate"] == pytest.approx(1e-5)  # UI varsayilani: 0.1 modeli bozar
+    assert core.train_config(ds, learning_rate=3e-4)["learning_rate"] == pytest.approx(3e-4)
 
 
 # ------------------------------------------------------------------ OS helpers
