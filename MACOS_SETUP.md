@@ -100,26 +100,24 @@ While `histoai analyze` runs, it keeps two small files in the output folder (in 
 
 In the web UI (tab 2) the preview appears above the log and refreshes every 2.5 s. When the run finishes it is replaced by the final `qc_overview.png`. From the terminal, open `live_progress.png` in Preview, which reloads it as the file changes. Use `--no-live` to turn it off, or `--live-every N` to refresh every N tiles (the default is 5 on MPS/CUDA and 1 on CPU, at most twice a second).
 
-## 8. Smart ROI gate (Qwen-VL via Ollama)
+## 8. Smart ROI gate (local classifier)
 
 `wga_ib4` scores tissue tiles before segmentation (`use_smart_roi: true`, the toggle above
-"Run analysis" in tab 2) with `src/histoai/smart_roi.py`: ROI memory score + the Qwen-VL
-referee in the local Ollama app.
-
-```bash
-ollama pull qwen3-vl:8b      # once; keep the Ollama app running while you analyse
-```
+"Run analysis" in tab 2) with `src/histoai/smart_roi.py`: a small scikit-learn classifier
+trained on your approve/reject clicks (`02_hitl_crops/roi_memory.json`). Below
+`smart_roi.min_labels` clicks (default 20), or with clicks of one class only, the rule-based
+score is used. Nothing leaves the machine; no Ollama needed (old `use_vision_referee` settings
+are ignored with a warning).
 
 - Gate tiles are 400 µm (`smart_roi.gate_tile_um`). Only tiles with ≥ 45 % tissue are scored;
   section edges are analysed as usual.
 - Rejected tiles (longitudinal fibres, papillary muscle, lumen voids, folds/tears) are skipped by
   segmentation and left out of the ROI, capillary density and the WGA-fibrosis tissue area.
   `qc_smart_roi.png` shows them in red; `smart_roi_tiles.csv` lists every decision.
-- Ollama is unloaded (`keep_alive=0`) before Cellpose starts on MPS, also if scoring fails.
 - Uncertain tiles are kept and saved to `02_hitl_crops/uncertain_tiles/`. Tab 3 › ROI teaching
-  shows them with the score and the Qwen-VL verdict; "Approve Transverse ROI" / "Reject
+  shows them with the score and the deciding method (classifier or rules); "Approve Transverse ROI" / "Reject
   Artifact" adds them to `02_hitl_crops/roi_memory.json` (used from the next analysis on).
-- If Ollama is not running, tiles are scored by the ROI memory only. If more than 60 % of a
+- If more than 60 % of a
   section's scored tiles would be rejected, the gate is ignored for that section and the notes
   say so (`smart_roi.max_reject_frac`).
 - `HISTOAI_SMART_ROI=off` disables the gate for a run (the test suite does this).
