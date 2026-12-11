@@ -1,0 +1,44 @@
+# Architecture
+How the system is built now. Rewrite in place in the same change that alters it. The why of hard choices lives in docs/adr/; link it, do not repeat it.
+
+Kaynak: README.md, pyproject.toml ve `src/histoai/` yerleşimi. "(koddan çıkarıldı)" işaretli satırlar kod düzeninden çıkarıldı, doğrulanmadı.
+
+## Overview
+Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve hayvan bazında tablolara toplayan yerel bir Python programı. Arkadaşın Apple Silicon Mac'inde çalışır; görüntüler disk üzerinde yerinde okunur, hiçbir yere yüklenmez. Kullanım: CLI `histoai` (typer) ve yerel Streamlit arayüzü (`histoai ui`).
+
+## Components
+| Component | Responsibility | Tech | Talks to |
+|-----------|----------------|------|----------|
+| `io/` | `.lif` okuyucu adaptörleri (bioio-lif birincil, readlif yedek), OME-TIFF, kanal eşleme, mozaik birleştirme, OME-Zarr dışa aktarma | bioio, readlif, tifffile, dask, zarr | `metadata/`, `core/` |
+| `metadata/` | `SampleSheet` / `SampleRecord` (CSV/YAML), hayvan ve kesit doğrulaması | pydantic | `core/engine` |
+| `core/` | ayarlar, cihaz seçimi (MPS/CUDA/CPU), provenance (koşu kaydı), karolama (`tiling.py`), motor (`engine.py`), renk matematiği (`color.py`) | numpy, scipy, dask | `plugins/`, `qc/` |
+| `plugins/` | boya başına analiz: `wga_ib4`, `sirius_red`, `laminin_csa`, `adipocyte_area`; kayıt defteri `registry.py`, ortak mozaik tabanı `mosaic_base.py` | scikit-image, isteğe bağlı Cellpose | `core/engine`, `smart_roi` |
+| `plugins/wga_ib4/roi_gate.py` + `smart_roi.py` | ROI kapısı: karoyu analize alıp almamaya karar verir; Ollama `qwen3-vl:8b` + `roi_memory.json` (koddan çıkarıldı: kapı varsayılan açık) | Ollama HTTP | `plugins/wga_ib4` |
+| `qc/` | kalibre ölçek çubuklu QC görselleri, küçük resimler, canlı ilerleme | pillow | `core/engine` |
+| `aggregate/` | kesit -> hayvan (`animal.py`), çok organlı master tablo, Prism CSV, korelasyonlar (`master.py`, `export.py`) | pandas, pyarrow | `plugins/` çıktıları |
+| `hitl/` | kırpık dışa aktarma, hayvan bazlı train/val bölme, Cellpose eğitimi/eval, model kayıt defteri (`models/<stain>/<organ>/vNNN/`), Napari widget'ları | cellpose, torch, napari | `plugins/`, `models/` |
+| `ui/` | Streamlit sayfası (`app.py`) + başsız UI mantığı (`core.py`, koddan çıkarıldı: README'ye göre) | streamlit | CLI komutları |
+| `fixtures/` | doğruluk referanslı sentetik kesitler (testler ve demo) | numpy | `tests/` |
+| `cli.py` | `histoai` komutları: inspect, sheet, analyze, aggregate, convert, fixtures, hitl, ui, plugins, device | typer | hepsi |
+
+## Data
+- Girdi: `.lif` dosyaları ve örnek tablosu (CSV); disk üzerinde yerinde okunur. Çıktı klasörü `HISTOAI_OUTPUT_DIR` ile (harici diske) yönlendirilebilir.
+- Çıktı: koşu başına `sections.*`, `animals.*`, hücre/vessel tabloları, QC PNG'leri, `*_run_<UTC>.json` koşu kaydı; `aggregate` ile `animal_master.*`, `prism/*.csv`, `correlations.*`.
+- Modeller: `models/<stain>/<organ>/vNNN/` (ağırlık + `model.json`, sürümler ezilmez). `HISTOAI_MODELS_DIR`.
+- Kullanıcı hafızası: `roi_memory.json` (ROI kapısı onay/ret) (koddan çıkarıldı: konumu `roi_gate.py` içindeki proje klasörü kuralına bağlı).
+- Görüntü ve veri dosyaları git dışındadır (`test_*-FLR/`, `runs/`, `_runs/` ignore).
+
+## Runtime and deploy
+Arkadaşın Mac'inde yerel venv (`pip install -e ".[lif,dev,ml,gui,ui]"`). Dağıtım yok; değişiklik repodan çekilerek ulaşır (koddan çıkarıldı). Geri alma: git. Bu kopya Windows'ta `~/dev/histoai` (çalışma kopyası), özel GitHub reposu kolsagg/histoai.
+
+## Build vs buy
+- Hazır: bioio/readlif (okuma), Cellpose (isteğe bağlı segmentasyon), Napari (inceleme), Streamlit (arayüz), Ollama (yerel LLM).
+- Kendi yazılan: karolama motoru, boya eklentileri, birleştirme, HITL akışı, Prism/korelasyon çıktıları.
+
+## Deferred / planned
+- P1: eval sistemi, programın çıktısı ile elle ölçümün karşılaştırılması ve kapı.
+- P2: inceleme raporundaki hata düzeltmeleri (reports/2026-12-11-histoai-inceleme.md).
+- P3: Qwen kapısının yerine kullanıcı tıklamalarından eğitilen küçük yerel sınıflandırıcı (O1).
+- P4: ajan CLI: `--json`, çıkış kodları, status/explain, propose.
+- P5: arayüz sayfaları, arkadaşın gözden geçirmesi için.
+- P6: küçük skill ve learnings.md.
