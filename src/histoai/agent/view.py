@@ -50,6 +50,7 @@ VIEWS: dict[str, dict[str, Any]] = {
             "measurement": frozenset(MEASUREMENTS),
             "n_sections": int,
             "n_animals": int,
+            "n_sections_eligible": int,  # yalnız sayılar verilmediğinde: elle ölçülmüş uygun kesit sayısı
             "percent_error": float,
             "ccc": float,
             "direction": frozenset({"over", "under", "none"}),

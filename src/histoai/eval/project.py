@@ -15,7 +15,7 @@ import yaml
 
 from histoai.agent.contract import AgentError
 from histoai.eval.metrics import agreement
-from histoai.eval.tables import MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair
+from histoai.eval.tables import KEY, MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair
 
 MANUAL_NAME = "manual_measurements.csv"
 MAP_NAME = "columns.yaml"
@@ -91,19 +91,27 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
     if not runs:
         raise AgentError("not_found")
     _, manual_dir = _project(root)
-    paired, unused = pair(load_program(runs), read_manual(root, manual, column_map))
+    man = read_manual(root, manual, column_map)
+    paired, unused = pair(load_program(runs), man)
     if paired.empty:
         raise AgentError("eval_no_match")
     # test hayvanları ayar aramasına hiç girmez (yerel tablolara da)
-    paired = paired[~paired["animal_id"].isin(_excluded_animals(manual_dir, set(paired["animal_id"])))]
+    skip = _excluded_animals(manual_dir, set(man["animal_id"]))
+    paired = paired[~paired["animal_id"].isin(skip)]
+    # uygun kesitler elle ölçüm tablosundan gelir (program tarafını ajan seçebilir)
+    eligible = (man[~man["animal_id"].isin(skip)].dropna(subset=["measurement"]).drop_duplicates(KEY)
+                .groupby("measurement").agg(n=("section_id", "size"), animals=("animal_id", "nunique")))
     metrics = agreement(paired)
     paired.assign(difference=paired["program"] - paired["manual"]).to_csv(manual_dir / SECTIONS_OUT, index=False)
     metrics.to_csv(manual_dir / METRICS_OUT, index=False)
     rows = [{k: _finite(v) for k, v in r.items()} for r in metrics.to_dict("records")]
-    # az hayvanda toplam tek hayvanın/kesitin değerine yaklaşır: sayılar ajana gitmez (B1)
-    rows = [r if r["n_animals"] >= MIN_ANIMALS else {k: r[k] for k in ("measurement", "n_sections", "n_animals")}
-            for r in rows]
-    ok = bool(rows) and all(r["n_animals"] >= MIN_ANIMALS for r in rows)
+    # sayılar yalnız program uygun kesitlerin hepsini eşlediğinde ve en az MIN_ANIMALS hayvanda verilir; yoksa
+    # az hayvanda toplam tek hayvana yaklaşır, eksik kesitli iki çağrının farkı o kesitin değerini verir (B1)
+    rows = [r if r["n_sections"] == eligible.loc[r["measurement"], "n"]
+            and eligible.loc[r["measurement"], "animals"] >= MIN_ANIMALS
+            else {**{k: r[k] for k in ("measurement", "n_sections", "n_animals")},
+                  "n_sections_eligible": int(eligible.loc[r["measurement"], "n"])} for r in rows]
+    ok = bool(rows) and all("percent_error" in r for r in rows)
     return {"status": "ok" if ok else "veri yetmiyor", "scope": "tune" if (manual_dir / SPLIT_NAME).is_file()
             else "all", "min_animals": MIN_ANIMALS, "measurements": rows, "manual_rows_unused": unused,
             "tables": [manual_dir / SECTIONS_OUT, manual_dir / METRICS_OUT]}

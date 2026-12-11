@@ -125,7 +125,8 @@ def test_compare_below_min_animals_withholds_every_number(tmp_path: Path, animal
         s = _safe(p, res)["summary"]
         assert s["status"] == "veri yetmiyor"
         for m in s["measurements"]:
-            assert set(m) == {"measurement", "n_sections", "n_animals"} and m["n_animals"] == animals
+            assert set(m) == {"measurement", "n_sections", "n_animals", "n_sections_eligible"}
+            assert m["n_animals"] == animals
 
 
 def test_compare_uses_only_tuning_animals_once_the_split_exists(tmp_path: Path) -> None:
@@ -180,3 +181,22 @@ def test_manual_or_map_outside_the_manual_folder_is_refused(project: dict, tmp_p
         res = runner.invoke(app, ["eval", cmd, str(root), *argv, option, str(folder / f"kopya_{src.name}"), "--json"])
         env = json.loads(res.stdout)
         assert res.exit_code == 2 and env["error"]["code"] == "manual_outside_project", res.stdout
+
+
+@pytest.mark.parametrize("drop", ["row", "one_measurement"])
+def test_compare_withholds_numbers_when_the_run_lacks_a_measured_section(project: dict, drop: str) -> None:
+    # iki çağrının farkı tek kesitin değerini vermesin: program tarafı elle ölçülen her kesiti eşlemeli
+    sec = pd.read_csv(project["run"] / "sections.csv", dtype={"animal_id": str, "section_id": str})
+    if drop == "row":
+        sec = sec.iloc[1:]
+    else:
+        sec.loc[0, "csa_um2_mean"] = np.nan
+    sec.to_csv(project["run"] / "sections.csv", index=False)
+    res = _compare(project)
+    assert res.exit_code == 4, res.stdout
+    s = _safe(project, res)["summary"]
+    by = {m["measurement"]: m for m in s["measurements"]}
+    assert s["status"] == "veri yetmiyor"
+    assert set(by["csa"]) == {"measurement", "n_sections", "n_animals", "n_sections_eligible"}
+    assert (by["csa"]["n_sections"], by["csa"]["n_sections_eligible"]) == (15, 16)
+    assert ("percent_error" in by["capillary_density"]) == (drop == "one_measurement")

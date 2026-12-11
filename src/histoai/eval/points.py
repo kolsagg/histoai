@@ -113,7 +113,9 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     base = {"n_sections": len(df), "n_animals": n_animals, "n_sections_missing": missing,
             "tolerance_um": float(tolerance_um), "scope": "tune" if (manual_dir / SPLIT_NAME).is_file() else "all",
             "min_animals": MIN_ANIMALS, "tables": [manual_dir / POINTS_OUT]}
-    if n_animals < MIN_ANIMALS:  # tek kesitte TP+FP o kesitin program sayımıdır: sayılar ajana gitmez (B1)
+    # tek kesitte TP+FP o kesitin program sayımıdır; eksik kesitli iki çağrının farkı da öyle: sayılar yalnız
+    # işaretli kesitlerin hepsi koşuda varken ve en az MIN_ANIMALS hayvanda ajana gider (B1)
+    if missing or n_animals < MIN_ANIMALS:
         return {**base, "status": "veri yetmiyor"}
     return {**base, "status": "ok", "tp": tp, "fp": fp, "fn": fn,
             "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,  # tüm kesitlerin toplamı (mikro)

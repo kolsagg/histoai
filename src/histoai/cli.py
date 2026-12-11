@@ -733,7 +733,8 @@ def eval_compare(
         typer.echo("tuning animals only (test animals are left out)")
     for r in out["measurements"]:
         if "percent_error" not in r:
-            typer.echo(f"{r['measurement']}: veri yetmiyor ({r['n_animals']} animals < {out['min_animals']})")
+            typer.echo(f"{r['measurement']}: veri yetmiyor ({r['n_sections']} of {r['n_sections_eligible']} measured "
+                       f"sections in the runs, {r['n_animals']} animals; needs all, >= {out['min_animals']} animals)")
             continue
         f = {k: "n/a" if v is None else f"{v:.4g}" for k, v in r.items() if isinstance(v, float | None)}
         typer.echo(f"{r['measurement']}: n={r['n_sections']} sections / {r['n_animals']} animals  bias={f['bias']}  "
@@ -862,7 +863,8 @@ def eval_points(
     if out["scope"] == "tune":
         typer.echo("tuning animals only (test animals are left out)")
     if out["status"] != "ok":
-        typer.echo(f"points: veri yetmiyor ({out['n_animals']} animals < {out['min_animals']}); "
+        typer.echo(f"points: veri yetmiyor ({out['n_sections_missing']} marked sections not in the runs, "
+                   f"{out['n_animals']} animals; needs none missing, >= {out['min_animals']} animals); "
                    f"table: {out['tables'][0]}")
         raise typer.Exit(int(code))
     f1 = "n/a" if out["f1"] is None else f"{out['f1']:.3f}"

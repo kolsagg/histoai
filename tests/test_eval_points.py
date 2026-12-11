@@ -129,3 +129,15 @@ def test_points_use_only_tuning_animals_once_the_split_exists(tmp_path: Path) ->
     assert res.exit_code == 0, res.stdout
     s = json.loads(res.stdout)["summary"]
     assert s["scope"] == "tune" and s["n_animals"] == 6 and (s["tp"], s["fp"], s["fn"]) == (60, 0, 0)
+
+
+def test_a_marked_section_missing_from_the_run_withholds_every_number(tmp_path: Path) -> None:
+    # iki çağrının farkı tek kesitin sayımını vermesin: program tarafı işaretli her kesiti içermeli
+    man = {(a, s): _grid(10) for a in ANIMALS for s in ("S1", "S2")}
+    prog = {k: _grid(10) for k in man if k != ("M01", "S2")}
+    _project(tmp_path, man, prog)
+    res = _run(tmp_path)
+    assert res.exit_code == 4, res.stdout
+    s = json.loads(res.stdout)["summary"]
+    assert s["status"] == "veri yetmiyor" and (s["n_sections"], s["n_sections_missing"]) == (11, 1)
+    assert not {"tp", "fp", "fn", "f1", "count_error_percent", "direction"} & set(s)
