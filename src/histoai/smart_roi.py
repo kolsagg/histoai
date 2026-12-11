@@ -2,17 +2,18 @@ from __future__ import annotations
 import re
 
 import argparse
-import base64
-import io
 import json
-import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import binary_opening, gaussian_filter, laplace
+from skimage.filters import threshold_otsu
+from skimage.measure import label, regionprops
+
+from histoai import roi_classifier
 
 
 FEATURE_NAMES = [
@@ -24,6 +25,13 @@ FEATURE_NAMES = [
     "ib4_coherence",
     "dapi_fraction",
     "fold_artifact_score",
+    "aspect_ratio",
+    "solidity",
+    "min_feret_ratio",
+    "object_density",
+    "laplacian_var",
+    "edge_density",
+    "saturation_fraction",
 ]
 
 
@@ -42,8 +50,46 @@ def _structure_tensor_coherence(channel: np.ndarray, sigma: float = 3.0) -> floa
     return float(num / den)
 
 
+def _min_feret_ratio(region: Any, n_angles: int = 12) -> float:
+    """MinFeret / MaxFeret: en dar kaliper genisligi bolu en genis (daire = 1, uzun lif -> 0)."""
+    pts = np.argwhere(region.image_convex).astype(np.float32)
+    ang = np.linspace(0.0, np.pi, n_angles, endpoint=False)
+    proj = pts @ np.stack([np.cos(ang), np.sin(ang)])
+    widths = proj.max(axis=0) - proj.min(axis=0) + 1.0
+    return float(widths.min() / (widths.max() + 1e-6))
+
+
+def _cell_shape_features(r: np.ndarray, tissue: np.ndarray, max_objects: int = 300) -> dict[str, float]:
+    """Hucre ici (koyu) nesnelerin sekil istatistikleri: kaba kesit-sekil ozeti, segmentasyon degil."""
+    out = {"aspect_ratio": 0.0, "solidity": 0.0, "min_feret_ratio": 0.0, "object_density": 0.0}
+    r_tis = r[tissue]
+    if r_tis.size < 50 or float(np.ptp(r_tis)) < 1e-3:
+        return out
+    interior = binary_opening(tissue & (r < threshold_otsu(r_tis)), iterations=1)
+    regs = [g for g in regionprops(label(interior)) if 12 <= g.area <= 0.2 * r.size][:max_objects]
+    if not regs:
+        return out
+    return {
+        "aspect_ratio": float(np.median([g.axis_major_length / (g.axis_minor_length + 1e-6) for g in regs])),
+        "solidity": float(np.median([g.solidity for g in regs])),
+        "min_feret_ratio": float(np.median([_min_feret_ratio(g) for g in regs])),
+        "object_density": float(len(regs) / tissue.sum() * 1000.0),
+    }
+
+
+def _quality_features(arr: np.ndarray) -> dict[str, float]:
+    """HistoQC tarzi kalite olculeri: odak (Laplace varyansi), kenar yogunlugu, doygun piksel orani."""
+    gray = arr.mean(axis=-1)
+    gy, gx = np.gradient(gray)
+    return {
+        "laplacian_var": float(laplace(gray).var()),
+        "edge_density": float((np.hypot(gx, gy) > 0.05).mean()),
+        "saturation_fraction": float((arr.max(axis=-1) >= 0.98).mean()),
+    }
+
+
 def extract_tile_features(rgb_tile: np.ndarray) -> dict[str, float]:
-    """Extracts an 8D morphological & intensity descriptor from an RGB tile (R=WGA, G=IB4, B=DAPI)."""
+    """RGB karodan morfoloji, yoğunluk, hücre şekli ve kalite tanımlayıcısı çıkarır (R=WGA, G=IB4, B=DAPI)."""
     arr = rgb_tile.astype(np.float32)
     if arr.max() > 1.0:
         arr = arr / (255.0 if arr.max() <= 255.0 else 65535.0)
@@ -81,6 +127,8 @@ def extract_tile_features(rgb_tile: np.ndarray) -> dict[str, float]:
         "ib4_coherence": ib4_coherence,
         "dapi_fraction": dapi_fraction,
         "fold_artifact_score": fold_artifact_score,
+        **_cell_shape_features(r, tissue),
+        **_quality_features(arr),
     }
 
 
@@ -132,6 +180,15 @@ class ROIMemory:
             encoding="utf-8",
         )
 
+    def _safe_thumb_path(self, tile_id: str) -> Path:
+        # Karo kimligi dosya adi olur: izinli karakter listesi + cozulmus yolun thumbs_dir icinde kalmasi sart
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(tile_id)):
+            raise ValueError(f"Gecersiz karo kimligi (yalniz harf, rakam, . _ - izinli): {tile_id!r}")
+        path = (self.thumbs_dir / f"{tile_id}.png").resolve()
+        if not path.is_relative_to(self.thumbs_dir.resolve()):
+            raise ValueError(f"Karo kimligi thumbs klasorunun disina cikiyor: {tile_id!r}")
+        return path
+
     def add_feedback(
         self,
         tile_id: str,
@@ -141,7 +198,7 @@ class ROIMemory:
         rgb_tile: np.ndarray,
     ) -> MemoryEntry:
         feat = extract_tile_features(rgb_tile)
-        thumb_path = self.thumbs_dir / f"{tile_id}.png"
+        thumb_path = self._safe_thumb_path(tile_id)
         arr = (np.clip(rgb_tile, 0, 1) * 255).astype(np.uint8) if rgb_tile.max() <= 1.0 else rgb_tile.astype(np.uint8)
         Image.fromarray(arr).resize((224, 224), Image.Resampling.BILINEAR).save(thumb_path)
 
@@ -158,244 +215,62 @@ class ROIMemory:
         self.save()
         return entry
 
-    def _matrix(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        X = np.array([[e.features[k] for k in FEATURE_NAMES] for e in self.entries], dtype=np.float32)
-        y = np.array([e.label for e in self.entries], dtype=np.float32)
-        mu = X.mean(axis=0)
-        sd = X.std(axis=0) + 1e-5
-        return (X - mu) / sd, y, mu, sd
+    def _features_of(self, e: MemoryEntry) -> dict[str, float] | None:
+        """Eski kayitlarda yeni ozellikler yok: kucuk resimden yeniden hesaplanir, yoksa kayit atlanir."""
+        if all(k in e.features for k in FEATURE_NAMES):
+            return e.features
+        thumb = Path(e.thumb_path)
+        return extract_tile_features(np.array(Image.open(thumb).convert("RGB"))) if thumb.exists() else None
 
-    def predict_score(self, feat: dict[str, float]) -> float:
-        prior = heuristic_transverse_score(feat)
-        if len(self.entries) < 4 or len({e.label for e in self.entries}) < 2:
-            return prior
-
-        X_norm, y, mu, sd = self._matrix()
-        x_q = (np.array([feat[k] for k in FEATURE_NAMES], dtype=np.float32) - mu) / sd
-
-        lam = 1.5
-        w = np.linalg.solve(X_norm.T @ X_norm + lam * np.eye(X_norm.shape[1]), X_norm.T @ (y - 0.5))
-        raw_pred = float(0.5 + x_q @ w)
-
-        sims = (X_norm @ x_q) / (np.linalg.norm(X_norm, axis=1) * (np.linalg.norm(x_q) + 1e-6) + 1e-6)
-        top_idx = np.argsort(sims)[::-1][: min(5, len(sims))]
-        knn_pred = float(np.average(y[top_idx], weights=np.maximum(sims[top_idx] + 1.0, 0.05)))
-
-        learned = 0.5 * np.clip(raw_pred, 0.0, 1.0) + 0.5 * knn_pred
-        alpha = min(len(self.entries) / 20.0, 0.85)
-        return float(np.clip((1.0 - alpha) * prior + alpha * learned, 0.01, 0.99))
-
-    def get_few_shot_examples(self, feat: dict[str, float], k_per_class: int = 1) -> list[MemoryEntry]:
-        if not self.entries:
-            return []
-        X_norm, y, mu, sd = self._matrix()
-        x_q = (np.array([feat[k] for k in FEATURE_NAMES], dtype=np.float32) - mu) / sd
-        sims = (X_norm @ x_q) / (np.linalg.norm(X_norm, axis=1) * (np.linalg.norm(x_q) + 1e-6) + 1e-6)
-
-        selected: list[MemoryEntry] = []
-        for target_label in (1, 0):
-            idxs = [i for i in np.argsort(sims)[::-1] if int(y[i]) == target_label and Path(self.entries[i].thumb_path).exists()]
-            for i in idxs[:k_per_class]:
-                selected.append(self.entries[i])
-        return selected
-
-
-class OllamaVisionReferee:
-    """Queries local Ollama Qwen-VL and immediately unloads unified RAM via keep_alive=0."""
-
-    def __init__(self, model: str | None = None, base_url: str = "http://localhost:11434") -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model = model or self._discover_vision_model()
-
-    def _discover_vision_model(self) -> str | None:
-        try:
-            req = urllib.request.Request(f"{self.base_url}/api/tags", method="GET")
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            names = [m["name"] for m in data.get("models", [])]
-            for preferred in ("qwen3-vl", "qwen2.5vl", "qwen2-vl", "llava", "minicpm-v"):
-                for name in names:
-                    if preferred in name.lower():
-                        return name
-        except Exception:
+    def fit(self, min_labels: int = roi_classifier.MIN_LABELS) -> Any | None:
+        """Etiketlerden siniflandirici; yetersiz etiket ya da tek sinif ise ``None`` (kural tabanli kapi)."""
+        rows = [(f, e.label) for e in self.entries if (f := self._features_of(e)) is not None]
+        if not rows:
             return None
-        return None
+        X = np.array([[f[k] for k in FEATURE_NAMES] for f, _ in rows], dtype=np.float64)
+        return roi_classifier.fit(X, np.array([y for _, y in rows]), min_labels)
 
-    @staticmethod
-    def _encode_image(img: Image.Image) -> str:
-        buf = io.BytesIO()
-        img.resize((224, 224), Image.Resampling.BILINEAR).save(buf, format="PNG")
-        return base64.b64encode(buf.getvalue()).decode("ascii")
-
-    def evaluate_tile(
-        self,
-        rgb_tile: np.ndarray,
-        few_shot: list[MemoryEntry] | None = None,
-        unload_after: bool = False,
-    ) -> dict[str, Any] | None:
-        if not self.model:
-            return None
-
-        arr = (np.clip(rgb_tile, 0, 1) * 255).astype(np.uint8) if rgb_tile.max() <= 1.0 else rgb_tile.astype(np.uint8)
-        target_b64 = self._encode_image(Image.fromarray(arr))
-
-        images: list[str] = []
-        ref_notes: list[str] = []
-        for idx, ex in enumerate(few_shot or [], start=1):
-            images.append(self._encode_image(Image.open(ex.thumb_path)))
-            tag = "VALID_TRANSVERSE_ROI" if ex.label == 1 else "REJECT_ARTIFACT"
-            ref_notes.append(f"Reference image {idx}: {tag} ({ex.reason}).")
-
-        images.append(target_b64)
-        target_idx = len(images)
-
-        system_prompt = (
-            "You are an expert cardiac histopathologist evaluating mouse myocardium fluorescence microscopy tiles "
-            "(Red = WGA sarcolemma/ECM, Green = IB4 capillaries, Blue = DAPI nuclei). "
-            "Valid ROIs must contain predominantly cross-sectional (transverse) polygonal cardiomyocytes with punctate "
-            "capillaries. Reject tiles dominated by longitudinal muscle fibers, papillary muscles, large vessel lumens, "
-            "or tissue folds/tears. Respond strictly in JSON."
-        )
-        user_prompt = (
-            "\n".join(ref_notes)
-            + f"\nEvaluate image {target_idx}. Return JSON with keys: "
-            '{"is_valid_transverse_roi": bool, "confidence": float (0-1), '
-            '"transverse_myocyte_pct": int (0-100), "artifacts": [str], "reason": str (max 6 words)}. /no_think'
-        )
-
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt, "images": images},
-            ],
-            "stream": False,
-            "keep_alive": 0 if unload_after else "2m",
-            "think": False,
-            "options": {"temperature": 0.1, "num_predict": 240},
-        }
-
-        try:
-            req = urllib.request.Request(
-                f"{self.base_url}/api/chat",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-            content = body.get("message", {}).get("content", "{}")
-            m = re.search(r"\{.*\}", content, flags=re.DOTALL)
-            raw_json = m.group(0) if m else content
-            try:
-                return json.loads(raw_json)
-            except Exception:
-                mv = re.search(r'"is_valid_transverse_roi"\s*:\s*(true|false)', content, re.I)
-                mc = re.search(r'"confidence"\s*:\s*([0-9.]+)', content)
-                if mv:
-                    return {
-                        "is_valid_transverse_roi": mv.group(1).lower() == "true",
-                        "confidence": float(mc.group(1)) if mc else 0.75,
-                        "reason": "partial_json_recovered",
-                    }
-                raise
-        except Exception as exc:
-            return {"error": str(exc)}
-
-    def unload(self) -> None:
-        if not self.model:
-            return
-        payload = {"model": self.model, "keep_alive": 0}
-        try:
-            req = urllib.request.Request(
-                f"{self.base_url}/api/generate",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            urllib.request.urlopen(req, timeout=5).read()
-        except Exception:
-            pass
+    def predict_score(self, feat: dict[str, float], model: Any | None = None) -> float:
+        if model is None:
+            return heuristic_transverse_score(feat)
+        score = roi_classifier.predict_proba(model, np.array([feat[k] for k in FEATURE_NAMES], dtype=np.float64))
+        return float(np.clip(score, 0.01, 0.99))
 
 
 def score_candidate_tiles(
     tiles: list[tuple[str, np.ndarray]],
     memory_dir: Path,
-    use_ollama: bool = True,
-    ollama_model: str | None = None,
-    max_vlm_tiles: int = 8,
-    **_: Any,
+    min_labels: int = roi_classifier.MIN_LABELS,
 ) -> list[dict[str, Any]]:
+    """Karolari siniflandirici (yeterli etiket varsa) ya da kural tabanli skorla puanlar."""
     memory = ROIMemory(memory_dir)
-    referee = OllamaVisionReferee(model=ollama_model) if use_ollama else None
-
-    pre_scored = []
+    model = memory.fit(min_labels)
+    results: list[dict[str, Any]] = []
     for tile_id, rgb_tile in tiles:
         feat = extract_tile_features(rgb_tile)
-        mem_score = memory.predict_score(feat)
-        pre_scored.append((tile_id, rgb_tile, feat, mem_score))
-
-    # Yalnizca en yuksek morfolojik skora sahip ilk N doku karosunu Qwen-VL ile dogrula
-    eligible_indices = [
-        idx for idx, (_, _, feat, _) in sorted(
-            enumerate(pre_scored), key=lambda item: item[1][3], reverse=True
-        )
-        if feat["tissue_fraction"] >= 0.45
-    ][:max_vlm_tiles]
-    vlm_targets = set(eligible_indices)
-
-    results: list[dict[str, Any]] = []
-    vlm_done = 0
-    for idx, (tile_id, rgb_tile, feat, mem_score) in enumerate(pre_scored):
-        vlm_out = None
-        if referee and referee.model and idx in vlm_targets:
-            vlm_done += 1
-            few_shot = memory.get_few_shot_examples(feat, k_per_class=1)
-            print(f"[Smart ROI] Qwen-VL {vlm_done}/{len(vlm_targets)}: {tile_id}", flush=True)
-            vlm_out = referee.evaluate_tile(
-                rgb_tile,
-                few_shot=few_shot,
-                unload_after=(vlm_done == len(vlm_targets)),
-            )
-
-        if vlm_out and "is_valid_transverse_roi" in vlm_out:
-            vlm_prob = float(vlm_out.get("confidence", 0.75)) if vlm_out["is_valid_transverse_roi"] else float(
-                1.0 - vlm_out.get("confidence", 0.75)
-            )
-            final_score = 0.45 * mem_score + 0.55 * vlm_prob
-            disagreement = abs(mem_score - vlm_prob) > 0.35
-        else:
-            final_score = mem_score
-            disagreement = False
-
-        uncertain = (0.38 <= final_score <= 0.68) or disagreement
+        score = memory.predict_score(feat, model)
         results.append(
             {
                 "tile_id": tile_id,
-                "final_score": round(float(final_score), 4),
-                "memory_score": round(float(mem_score), 4),
-                "accepted": bool(final_score >= 0.55),
-                "uncertain_for_review": bool(uncertain),
+                "final_score": round(score, 4),
+                "memory_score": round(score, 4),
+                "accepted": bool(score >= 0.55),
+                "uncertain_for_review": bool(0.38 <= score <= 0.68),
                 "features": feat,
-                "qwen_verdict": vlm_out,
+                "method": "classifier" if model is not None else "rules",
             }
         )
-
-    if referee:
-        referee.unload()
-
     return sorted(results, key=lambda r: r["final_score"], reverse=True)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="HistoAI Smart ROI selector with Qwen-VL & active memory")
+    parser = argparse.ArgumentParser(description="HistoAI Smart ROI selector with a local classifier & active memory")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_score = sub.add_parser("score", help="Score a folder of RGB crop TIF/PNG files")
     p_score.add_argument("--crops-dir", type=Path, required=True)
     p_score.add_argument("--memory-dir", type=Path, required=True)
-    p_score.add_argument("--no-ollama", action="store_true")
-    p_score.add_argument("--model", type=str, default=None)
+    p_score.add_argument("--min-labels", type=int, default=roi_classifier.MIN_LABELS)
 
     p_fb = sub.add_parser("feedback", help="Teach ROI memory with an approved or rejected crop")
     p_fb.add_argument("--tile-image", type=Path, required=True)
@@ -432,8 +307,7 @@ def main() -> None:
         ranked = score_candidate_tiles(
             tiles,
             memory_dir=args.memory_dir,
-            use_ollama=not args.no_ollama,
-            ollama_model=args.model,
+            min_labels=args.min_labels,
         )
         print(json.dumps(ranked, indent=2))
 

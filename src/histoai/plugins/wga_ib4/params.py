@@ -3,6 +3,7 @@ written verbatim into each run's parameter snapshot."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -23,12 +24,24 @@ class WgaSegmentationParams(_Strict):
     h_maxima_um: float = Field(1.5, gt=0, description="Watershed seed depth; larger = fewer splits")
     speck_um2: float = Field(4.0, ge=0, description="Membrane-mask blobs below this are ignored")
     min_object_um2: float = Field(10.0, ge=0, description="Drop segmentation fragments below this")
-    cellpose_model: str = Field(
-        "cyto3", description="Built-in Cellpose model, registry reference (wga_ib4/heart/v001, "
-        "wga_ib4/heart/latest; see `histoai hitl models`) or a weights file")
+    cellpose_model: str | None = Field(
+        None, description="Built-in Cellpose model, registry reference (wga_ib4/heart/v001, "
+        "wga_ib4/heart/latest; see `histoai hitl models`) or a weights file. Unset with backend "
+        "cellpose: the gate-approved registry `best` (pinned version), else the built-in cyto3")
     cellpose_diameter_um: float = Field(18.0, gt=0)
     cellpose_flow_threshold: float = 0.4
     cellpose_cellprob_threshold: float = 0.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_model_is_best(cls, data: Any) -> Any:
+        """Cellpose seçili ve model verilmemişse kayıttaki kapıdan geçmiş ``best`` sürüm seçilir;
+        koşu kaydına gerçekte kullanılan model yazılsın diye burada somutlaştırılır."""
+        if isinstance(data, dict) and data.get("backend") == "cellpose" and data.get("cellpose_model") is None:
+            from histoai.hitl.cellpose_backend import default_model_spec
+
+            return {**data, "cellpose_model": default_model_spec("wga_ib4", "heart")}
+        return data
 
 
 class CardiomyocyteFilters(_Strict):
@@ -64,8 +77,8 @@ def wga_ib4_filters() -> CardiomyocyteFilters:
 
 class CapillaryParams(_Strict):
     """IB4 channel alone: white top-hat background suppression, then small-object detection
-    tuned to ~5 µm capillaries. Large vessel endothelium (equivalent diameter above
-    ``max_equivalent_diameter_um``) is excluded."""
+    tuned to ~5 µm capillaries. Large vessel endothelium (vessel diameter above
+    ``max_equivalent_diameter_um``, the Q-VAT capillary/large-vessel separation) is excluded."""
 
     capillary_diameter_um: float = Field(5.0, gt=0, description="Expected capillary diameter "
                                          "(QC marker size; endothelial nucleus matching radius)")
@@ -94,8 +107,9 @@ class CapillaryParams(_Strict):
     dedup_min_distance_um: float = Field(
         4.0, ge=0, description="Objects with centroids closer than this are one capillary (oblique cuts)")
     max_equivalent_diameter_um: float = Field(
-        14.0, gt=0, description="Large vessel endothelium: IB4 components (holes filled) and "
-        "detected objects with a larger equivalent diameter are excluded")
+        14.0, gt=0, description="Q-VAT capillary/large-vessel separation threshold: IB4 components "
+        "whose vessel diameter (largest disk inscribed in the convex hull, so open endothelial arcs "
+        "count with their lumen) and detected objects whose equivalent diameter exceed it are excluded")
     max_aspect_ratio: float = Field(3.0, ge=1, description="Per detected capillary")
     max_component_aspect_ratio: float = Field(
         4.0, ge=1, description="IB4 blobs more elongated than this (longitudinal capillary "
@@ -115,6 +129,9 @@ class FusionParams(_Strict):
     nucleus_capillary_match_um: float | None = Field(
         None, gt=0, description="A DAPI nucleus whose centre is within this distance of a kept "
         "capillary centre is an endothelial nucleus (default: capillary radius + 1.5 µm)")
+    capillary_cm_contact_um: float = Field(
+        2.0, ge=0, description="HeartJ: a counted capillary enters the capillary:CM ratio only if its "
+        "edge is within this distance of a shape-filtered cardiomyocyte in the ROI")
 
 
 class DapiParams(_Strict):
@@ -175,24 +192,54 @@ class RoiParams(_Strict):
 
 
 class SmartRoiParams(_Strict):
-    """Pre-segmentation Smart ROI gate (:mod:`histoai.plugins.wga_ib4.roi_gate`): gate tiles
-    are scored by the ROI memory (02_hitl_crops/roi_memory.json) and the Qwen-VL referee
-    (local Ollama, unloaded with keep_alive=0 before segmentation starts)."""
+    """Segmentasyon öncesi Akıllı ROI kapısı (:mod:`histoai.plugins.wga_ib4.roi_gate`): kapı
+    karoları araştırmacının onay/ret tıklamalarıyla eğitilen yerel sınıflandırıcıyla puanlanır
+    (02_hitl_crops/roi_memory.json); ``min_labels`` altında kural tabanlı puan kullanılır."""
 
     gate_tile_um: float = Field(400.0, gt=0, description="Edge of one gate tile (the unit that is kept or rejected)")
     thumb_px: int = Field(512, ge=64, description="Gate tiles are scored at most at this size")
     min_tissue_frac: float = Field(0.45, ge=0, le=1, description="Only tiles with at least this tissue "
                                    "fraction are scored; the rest (section edge, glass) is analysed as usual")
     stretch_low_pct: float = Field(0.5, ge=0, lt=50, description="Section-wide low percentile of the RGB stretch")
-    use_vision_referee: bool = Field(True, description="Ask Qwen-VL via Ollama (else ROI memory score only)")
-    ollama_model: str = Field("qwen3-vl:8b", description="Ollama vision model; '' = first installed Qwen-VL/LLaVA")
-    unload_before_segmentation: bool = Field(True, description="Unload the Ollama model (keep_alive=0) before Cellpose/MPS")
+    min_labels: int = Field(20, ge=1, description="Fewer approve/reject clicks than this (or only one class): "
+                            "the rule-based gate is used instead of the classifier")
     uncertain_action: Literal["keep", "skip"] = Field("keep", description="Uncertain tiles: analyse (keep) or leave out")
     reject_low_score: bool = Field(False, description="Also reject low-score tiles without a recognised artefact "
                                    "(else they are treated as uncertain)")
     max_reject_frac: float = Field(0.6, gt=0, le=1, description="If more scored tiles than this would be rejected, "
                                    "the gate is ignored for the section (staining unlike the training examples)")
     max_uncertain_saved: int = Field(50, ge=0, description="Uncertain tiles saved for review per section")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_referee(cls, data: Any) -> Any:
+        """Eski ayar dosyalari (Ollama hakemi) bozulmasin: anahtarlar uyariyla yok sayilir."""
+        if not isinstance(data, dict):
+            return data
+        legacy = [k for k in ("use_vision_referee", "ollama_model", "unload_before_segmentation") if k in data]
+        if legacy:
+            logging.getLogger(__name__).warning(
+                "smart_roi ayari %s yok sayildi: gorsel LLM hakemi kaldirildi, kapi yerel siniflandirici kullaniyor",
+                ", ".join(legacy))
+        return {k: v for k, v in data.items() if k not in legacy}
+
+
+class TissueMaskParams(_Strict):
+    """Doku maskesi (:mod:`histoai.plugins.wga_ib4.tissue`): doku = membranlardan 1-4 µm
+    içeride ölçülen miyosit iç düzeyinin ``glass_frac`` katından parlak yumuşatılmış WGA.
+    Kardiyomiyosit segmentasyonu bunun dışında nesne üretmez (boş cam, boşluk, yırtık); eşikler
+    yalnız çoğu doku olan ve Akıllı ROI kapısının reddetmediği karolarda kalibre edilir."""
+
+    enabled: bool = True
+    threshold: Literal["auto"] | float = Field("auto", description="'auto' or an absolute WGA intensity")
+    glass_frac: float = Field(0.5, gt=0, lt=1, description="Tissue = WGA above this x the cell-interior level")
+    fill_holes_um2: float = Field(50.0, ge=0, description="Darker holes up to this inside tissue "
+                                  "(nuclei in the WGA channel) count as tissue")
+    min_cell_tissue_frac: float = Field(0.5, ge=0, le=1, description="Cellpose objects with less of "
+                                        "their area in tissue are removed")
+    calibration_min_tissue_frac: float = Field(0.9, ge=0, le=1, description="Calibration tiles need at "
+                                               "least this tissue fraction (gate-rejected area counts as none)")
+    max_render_px: int = Field(4096, ge=256, description="Tissue mask is computed at most at this size")
 
 
 class TilingParams(_Strict):
@@ -223,10 +270,11 @@ class WgaIb4Params(_Strict):
         "mask (dapi.gate_erosion_um)")
     fibrosis: WgaFibrosisParams = Field(default_factory=WgaFibrosisParams)
     use_smart_roi: bool = Field(
-        True, description="Score tissue tiles before segmentation (ROI memory + Qwen-VL) and skip "
+        True, description="Score tissue tiles before segmentation (local classifier / rules) and skip "
         "longitudinal fibres, papillary muscle, lumen voids and tissue folds")
     smart_roi: SmartRoiParams = Field(default_factory=SmartRoiParams)
     roi: RoiParams = Field(default_factory=lambda: RoiParams(envelope_dilation_um=15.0))
+    tissue_mask: TissueMaskParams = Field(default_factory=TissueMaskParams)
     tiling: TilingParams = Field(default_factory=TilingParams)
     qc: QcParams = Field(default_factory=QcParams)
 

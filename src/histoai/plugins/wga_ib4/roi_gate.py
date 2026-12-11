@@ -7,9 +7,8 @@ Flow for one section (``WgaIb4Params.use_smart_roi``):
 2. each gate tile is read once at ``smart_roi.thumb_px`` and turned into an RGB thumbnail
    (R = WGA, G = IB4, B = DAPI) with one section-wide percentile stretch per channel;
 3. tiles with enough tissue (``min_tissue_frac``, :func:`smart_roi.extract_tile_features`) go
-   to :func:`smart_roi.score_candidate_tiles` (ROI memory score + Qwen-VL referee via Ollama);
-   Ollama is unloaded (``keep_alive=0``) before this function returns, also on errors, so the
-   unified memory is free before Cellpose/MPS starts;
+   to :func:`smart_roi.score_candidate_tiles` (local classifier trained on the researcher's
+   approve/reject clicks; rule-based score below ``min_labels``);
 4. rejected tiles (longitudinal fibres, papillary muscle, lumen voids, folds/tears) leave the
    analysis: segmentation tiles fully inside them are skipped, objects centred in them are
    rejected (``reject_reason = smart_roi``) and the cross-sectional ROI and the fibrosis tissue
@@ -49,12 +48,6 @@ UNCERTAIN_DIR = "uncertain_tiles"
 REVIEWED_DIR = "reviewed"
 
 REJECT_CLASSES = ("longitudinal", "papillary", "lumen", "fold")
-_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "longitudinal": ("longitud", "oblique", "parallel fib", "elongated"),
-    "papillary": ("papillary", "trabecul", "chordae"),
-    "lumen": ("lumen", "vessel", "void", "empty", "background", "hole"),
-    "fold": ("fold", "tear", "wrinkle", "crease", "bubble", "overlap"),
-}
 
 
 def smart_roi_disabled_by_env() -> bool:
@@ -74,32 +67,15 @@ def crops_root_for(out_dir: Path) -> Path:
 
 
 def classify_rejection(result: dict[str, Any]) -> str:
-    """One of REJECT_CLASSES (or ``low_score``) from the Qwen-VL verdict, else the features."""
-    qv = result.get("qwen_verdict")
-    if isinstance(qv, dict) and "error" not in qv:
-        arts = qv.get("artifacts") or []
-        text = " ".join([*(str(a) for a in arts), str(qv.get("reason", ""))]).lower()
-        for cls in REJECT_CLASSES:
-            if any(k in text for k in _KEYWORDS[cls]):
-                return cls
-    # without a referee answer only the unambiguous features name an artefact. Not the
-    # coherence: smart_roi's per-pixel coherence is ~0.7 on transverse membrane networks too
+    """Özniteliklerden REJECT_CLASSES sınıflarından biri (ya da ``low_score``)."""
+    # artefaktı yalnız kesin öznitelikler adlandırır. Tutarlılık (coherence) değil: smart_roi'nin
+    # piksel başı tutarlılığı enine membran ağlarında da ~0.7
     f = result.get("features") or {}
     if f.get("fold_artifact_score", 0.0) > 2.2:
         return "fold"
     if f.get("tissue_fraction", 1.0) < 0.45:
         return "lumen"
     return "low_score"
-
-
-def _qwen_fields(qv: Any) -> dict[str, Any]:
-    if not isinstance(qv, dict):
-        return {"qwen_valid": None, "qwen_confidence": None, "qwen_transverse_pct": None,
-                "qwen_artifacts": "", "qwen_reason": "", "qwen_error": ""}
-    return {"qwen_valid": qv.get("is_valid_transverse_roi"), "qwen_confidence": qv.get("confidence"),
-            "qwen_transverse_pct": qv.get("transverse_myocyte_pct"),
-            "qwen_artifacts": ", ".join(str(a) for a in qv.get("artifacts") or []),
-            "qwen_reason": str(qv.get("reason", "")), "qwen_error": str(qv.get("error", ""))}
 
 
 @dataclass
@@ -231,24 +207,16 @@ def run_gate(img: da.Array, channels: dict[str, int], px: float, p: SmartRoiPara
         rows.append(row)
     del raws
 
-    # 3. score (memory + Qwen-VL); Ollama is unloaded before returning, even on errors
+    # 3. puanla (araştırmacının tıklamalarından sınıflandırıcı, min_labels altında kurallar)
     crops_root = Path(crops_root)
     crops_root.mkdir(parents=True, exist_ok=True)
-    hook = on_stage(f"Smart ROI: scoring {len(candidates)} tiles (Qwen-VL)", len(candidates)) if on_stage else None
-    use_ollama = p.use_vision_referee and os.environ.get("HISTOAI_NO_OLLAMA", "") in {"", "0"}
-    model = p.ollama_model or None
+    hook = on_stage(f"Smart ROI: scoring {len(candidates)} tiles", len(candidates)) if on_stage else None
     try:
-        results = smart_roi.score_candidate_tiles(candidates, memory_dir=crops_root, use_ollama=use_ollama,
-                                                  ollama_model=model) if candidates else []
-    except Exception as e:  # noqa: BLE001  (a failing referee must never stop an analysis)
+        results = smart_roi.score_candidate_tiles(candidates, memory_dir=crops_root,
+                                                  min_labels=p.min_labels) if candidates else []
+    except Exception as e:  # noqa: BLE001  (puanlayıcının hatası analizi asla durdurmamalı)
         log.warning("smart ROI scoring failed: %s", e)
         return GateResult(f"error: {e}", notes=[f"Smart ROI gate skipped: scoring failed ({e})"])
-    finally:
-        if use_ollama and p.unload_before_segmentation:
-            try:
-                smart_roi.OllamaVisionReferee(model=model).unload()
-            except Exception as e:  # noqa: BLE001
-                log.warning("could not unload the Ollama model: %s", e)
     if hook:
         for tid, _ in candidates:
             hook(rgbs[tid][0], 0, False)
@@ -257,15 +225,11 @@ def run_gate(img: da.Array, channels: dict[str, int], px: float, p: SmartRoiPara
     by_id = {r["tile_id"]: r for r in results}
     reject = np.zeros((math.ceil(h / cell), math.ceil(w / cell)), bool)
     nx = reject.shape[1]
-    n_err = 0
     for row in rows:
         r = by_id.get(row["tile_id"])
         if r is None:
-            row.update(decision="not_scored", reason="", final_score=np.nan, memory_score=np.nan,
-                       **_qwen_fields(None))
+            row.update(decision="not_scored", reason="", final_score=np.nan, memory_score=np.nan, method="")
             continue
-        qv = r.get("qwen_verdict")
-        n_err += int(isinstance(qv, dict) and "error" in qv)
         uncertain = bool(r.get("uncertain_for_review"))
         accepted = bool(r.get("accepted"))
         if uncertain:
@@ -279,7 +243,7 @@ def run_gate(img: da.Array, channels: dict[str, int], px: float, p: SmartRoiPara
             decision = "uncertain"  # rejected without a recognised artefact: let a human decide
         row.update(decision=decision, reason=reason, final_score=r.get("final_score"),
                    memory_score=r.get("memory_score"), uncertain_for_review=uncertain or decision == "uncertain",
-                   **{f"feat_{k}": v for k, v in (r.get("features") or {}).items()}, **_qwen_fields(qv))
+                   method=r.get("method", ""), **{f"feat_{k}": v for k, v in (r.get("features") or {}).items()})
         if decision == "reject" or (decision == "uncertain" and p.uncertain_action == "skip"):
             gi = row["gate_tile"]
             reject[gi // nx, gi % nx] = True
@@ -287,9 +251,7 @@ def run_gate(img: da.Array, channels: dict[str, int], px: float, p: SmartRoiPara
     notes: list[str] = []
     status = "ok"
     n_scored = int(tiles["scored"].sum()) if len(tiles) else 0
-    if use_ollama and n_scored and n_err == n_scored:
-        status = "ok (memory score only: Qwen-VL unavailable)"
-        notes.append("Smart ROI: Ollama/Qwen-VL did not answer; tiles scored by the ROI memory only")
+    model = "classifier" if any(r.get("method") == "classifier" for r in results) else "rules"
     n_rej = int((tiles.get("decision") == "reject").sum()) if len(tiles) else 0
     if n_scored and n_rej / n_scored > p.max_reject_frac:
         notes.append(f"Smart ROI: {n_rej}/{n_scored} tiles would be rejected (> max_reject_frac "
@@ -310,7 +272,7 @@ def run_gate(img: da.Array, channels: dict[str, int], px: float, p: SmartRoiPara
         Image.fromarray(rgbs[tid][1]).save(review / f"{tid}.png")
         rec = {k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in row.items()}
         rec.update(section_id=section_id, pixel_size_um=px, thumb_step=step, uncertain_for_review=True,
-                   qwen_verdict=by_id[tid].get("qwen_verdict"), features=by_id[tid].get("features"),
+                   features=by_id[tid].get("features"),
                    gate_status=status)
         (review / f"{tid}.json").write_text(json.dumps(rec, indent=2, default=_json_default))
         saved += 1

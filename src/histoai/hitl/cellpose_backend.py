@@ -48,11 +48,27 @@ class ResolvedModel:
         return d
 
 
+FALLBACK_MODEL = "cyto3"
+
+
+def default_model_spec(stain: str, organ: str, registry: ModelRegistry | None = None) -> str:
+    """Kapıdan geçmiş ``best`` sürümün sabit referansı; yoksa (ya da kayıt yoksa) yerleşik model."""
+    try:
+        return (registry or ModelRegistry()).resolve(f"{stain}/{organ}/best").ref
+    except (KeyError, ValueError, OSError):
+        return FALLBACK_MODEL
+
+
 def resolve_model(spec: str, registry: ModelRegistry | None = None) -> ResolvedModel:
     if spec in BUILTIN_MODELS:
         return ResolvedModel(spec, "builtin", spec)
     if is_registry_ref(spec):
-        mv = (registry or ModelRegistry()).resolve(spec)
+        try:
+            mv = (registry or ModelRegistry()).resolve(spec)
+        except KeyError:
+            if spec.endswith("/default"):  # kapıdan geçen model yok: yerleşik modele dön, ``latest``e değil
+                return ResolvedModel(spec, "builtin", FALLBACK_MODEL)
+            raise
         mv.verify()
         return ResolvedModel(spec, "registry", str(mv.weights), mv, mv.info)
     path = Path(spec).expanduser()

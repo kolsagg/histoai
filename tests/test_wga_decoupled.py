@@ -183,7 +183,8 @@ def _ring_image() -> tuple[np.ndarray, list, list]:
     ib4[disk((250, 254), 4)] = 5000
     # elongated interstitial crack (closed, lumen dark): rejected by minor/major
     ib4[(np.abs(yy - 60) * PX <= 1.5) & (np.abs(xx - 250) * PX <= 8)] = 400
-    ib4[((np.abs(yy - 60) * PX <= 2.5) & (np.abs(xx - 250) * PX <= 9)) & ~((np.abs(yy - 60) * PX <= 1.5) & (np.abs(xx - 250) * PX <= 8))] = 4000
+    ib4[((np.abs(yy - 60) * PX <= 2.5) & (np.abs(xx - 250) * PX <= 9))
+       & ~((np.abs(yy - 60) * PX <= 1.5) & (np.abs(xx - 250) * PX <= 8))] = 4000
     return ib4.astype(np.float32)[None], rings, solids
 
 

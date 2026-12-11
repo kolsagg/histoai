@@ -162,6 +162,17 @@ def test_import_from_separate_masks_dir(crops: Path, tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------ metrics
+def test_match_instances_nonsequential_labels() -> None:
+    gt = np.zeros((40, 40), np.int32)
+    gt[2:12, 2:12], gt[20:30, 20:30], gt[2:12, 25:35] = 1, 5, 9  # bosluklu etiketler
+    pred = np.zeros_like(gt)
+    pred[2:12, 2:12], pred[20:30, 20:30], pred[35:39, 35:39] = 3, 7, 20
+    r = match_instances(gt, pred)
+    assert (r["n_gt"], r["n_pred"]) == (3, 3)
+    assert (r["tp"], r["fp"], r["fn"]) == (2, 1, 1)
+    assert r["f1"] == pytest.approx(2 * 2 / (2 * 2 + 2))
+
+
 def test_match_instances() -> None:
     gt = np.zeros((40, 40), np.int32)
     gt[2:12, 2:12], gt[20:30, 20:30], gt[2:12, 25:35] = 1, 2, 3
@@ -272,6 +283,24 @@ def test_cli_full_loop(study: Path, fake_cp: ModelRegistry, tmp_path: Path) -> N
     cfg.write_text(Path(__file__).parents[1].joinpath("configs/hitl_train.yaml").read_text())
     res = runner.invoke(app, ["hitl", "train", str(tmp_path / "ds"), "--config", str(cfg), "--epochs", "2"])
     assert res.exit_code == 0 and "wga_ib4/heart/v001" in res.output, res.output
+
+
+def test_train_inside_project_registers_under_project_models(dataset: Path, fake_cp: ModelRegistry,
+                                                             monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # proje içindeki veri kümesi: ortam değişkeni yoksa kayıt <proje>/03_models olur, çalışma klasörüne ./models değil
+    monkeypatch.delenv("HISTOAI_MODELS_DIR")
+    proj = tmp_path / "proj"
+    ds = proj / "04_hitl" / "dataset"
+    shutil.copytree(dataset, ds)
+    (proj / "sample_sheet.csv").write_text("x\n")
+    elsewhere = tmp_path / "cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    res = runner.invoke(app, ["hitl", "train", str(ds), "--epochs", "2"])
+    assert res.exit_code == 0 and "wga_ib4/heart/v001" in res.output, res.output
+    assert (proj / "03_models" / "wga_ib4").exists() and not (elsewhere / "models").exists()
+    res = runner.invoke(app, ["hitl", "train", str(ds), "--epochs", "2", "--models-dir", str(tmp_path / "explicit")])
+    assert res.exit_code == 0 and (tmp_path / "explicit" / "wga_ib4").exists()
 
 
 def test_export_from_run_uses_run_params(study: Path, tmp_path: Path) -> None:

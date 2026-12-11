@@ -9,7 +9,7 @@ pixels), then the label images are fused geometrically. Per section:
    its rejection reason, and rejected candidates are drawn dim + dashed on the QC images;
 3. cross-sectional ROI = accepted cells, closed over membranes, vessels left out;
 4. IB4 alone -> ``cap_labels``: white top-hat background suppression, small-object detection
-   tuned to ~5 µm capillaries, large vessel endothelium (equivalent diameter > 14 µm) and
+   tuned to ~5 µm capillaries, large vessel endothelium (Q-VAT vessel diameter > 14 µm) and
    streaks excluded;
 5. fusion (:mod:`histoai.plugins.wga_ib4.fusion`): capillaries centred inside ``cm_interior``
    (accepted myocytes eroded by 1.5 µm) are discarded; the rest, inside the ROI, give count,
@@ -22,12 +22,18 @@ pixels), then the label images are fused geometrically. Per section:
 8. QC overlays + tables.
 
 Before step 1 (``use_smart_roi``), the Smart ROI gate (:mod:`histoai.plugins.wga_ib4.roi_gate`)
-scores tissue tiles with the ROI memory + Qwen-VL and removes longitudinal fibres, papillary
+scores tissue tiles with a local classifier (ROI memory clicks) and removes longitudinal fibres, papillary
 muscle, lumen voids and tissue folds from every later step.
 
-Ratio definition: capillaries whose centre is in the ROI divided by myocyte profiles (≥ the
-minimum area, any shape) whose centre is in the ROI. Cells and capillaries come from the same
-area, so partial cells at the image border do not bias it.
+Ratio definition: myocyte profiles whose centre is in the ROI, ≥ the minimum area and passing
+the shape filters (``in_ratio``, C13) form the denominator. A counted capillary belongs to every
+myocyte profile (≥ minimum area) whose edge is within ``fusion.capillary_cm_contact_um``
+(2 µm, HeartJ) of its own edge and is shared equally among them; the numerator
+(``capillaries_on_ratio_cm``) is the sum of the shares that fall on ratio cells
+(capillaries ``n_cm_contacts``, ``ratio_share``; cells ``capillary_share``). Capillaries next to
+misshapen profiles therefore leave the numerator together with those profiles. Capillary
+density still uses every counted capillary in the ROI. Cells and capillaries come from the same area, so partial cells at the
+image border do not bias it.
 """
 
 from __future__ import annotations
@@ -57,18 +63,25 @@ from histoai.plugins.wga_ib4.fibrosis import (
     pass_grid,
     tissue_mask,
 )
-from histoai.plugins.wga_ib4.fusion import capillaries_in_cm_interior, default_match_um, match_nuclei_to_capillaries
+from histoai.plugins.wga_ib4.fusion import (
+    capillaries_in_cm_interior,
+    capillary_cell_contacts,
+    default_match_um,
+    match_nuclei_to_capillaries,
+)
 from histoai.plugins.wga_ib4.params import CardiomyocyteFilters, RoiParams, WgaIb4Params
 from histoai.plugins.wga_ib4.roi_gate import GateResult, crops_root_for, run_gate, safe_id, smart_roi_disabled_by_env
 from histoai.plugins.wga_ib4.segment import (
     CellposeCardiomyocyteSegmenter,
     ClassicalCardiomyocyteSegmenter,
     TileSegmenter,
+    _smooth,
     capillary_detector,
     measure_blobs,
     measure_cells,
     nucleus_detector,
 )
+from histoai.plugins.wga_ib4.tissue import calibration_tiles, drop_outside_tissue, section_tissue, tissue_pixels
 from histoai.qc.overlays import PointLayer, base_rgb, render_overlay, save_png
 
 CAT_ACCEPTED, CAT_SHAPE, CAT_OTHER = 1, 2, 3
@@ -155,6 +168,27 @@ def _in_roi(roi: np.ndarray, f: int, y_px: pd.Series, x_px: pd.Series) -> np.nda
     return roi[yi, xi]
 
 
+def _ratio_shares(caps: pd.DataFrame, cells: pd.DataFrame, ratio_cells: pd.DataFrame, labels,  # noqa: ANN001
+                  p: WgaIb4Params, px: float) -> tuple[pd.DataFrame, dict[int, float]]:
+    """Kapiller tablosuna ``n_cm_contacts`` ve ``ratio_share`` ekler; oran hücresi başına payı döndürür."""
+    contacts = capillary_cell_contacts(labels, caps, p.fusion.capillary_cm_contact_um, px, p.tiling.tile_px)
+    # temas yalnız miyosit boyutundaki profillerle (küçük parça kapiller payı çalmaz)
+    myo = set(cells.loc[cells["area_um2"] >= p.filters.min_area_um2, "label"].tolist()) if len(cells) else set()
+    ratio_ids = set(ratio_cells["label"].tolist()) if len(ratio_cells) else set()
+    counted = caps["counted"].to_numpy()
+    n_contacts, shares, per_cell = np.zeros(len(caps), np.int64), np.zeros(len(caps)), {}
+    for i, labs in enumerate(contacts):
+        mine = [int(lab) for lab in labs if int(lab) in myo]
+        n_contacts[i] = len(mine)
+        if not counted[i] or not mine:
+            continue
+        for lab in mine:
+            if lab in ratio_ids:
+                shares[i] += 1.0 / len(mine)
+                per_cell[lab] = per_cell.get(lab, 0.0) + 1.0 / len(mine)
+    return caps.assign(n_cm_contacts=n_contacts, ratio_share=shares), per_cell
+
+
 def _px_to_um(df: pd.DataFrame, px: float) -> pd.DataFrame:
     if df.empty:
         return df
@@ -179,13 +213,14 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
     Params = WgaIb4Params
     params: WgaIb4Params
     key_metrics = {
-        "n_cm_accepted": "Cardiomyocyte count", "n_capillaries_in_roi": "Capillary count", "csa_um2_mean": "Cardiomyocyte CSA (um2)",
+        "n_cm_accepted": "Cardiomyocyte count", "n_capillaries_in_roi": "Capillary count",
+        "csa_um2_mean": "Cardiomyocyte CSA (um2)",
         "capillary_to_cm_ratio_pooled": "Capillary:CM ratio",
         "capillary_density_per_mm2_pooled": "Capillary density (/mm2)",
         "interstitial_wga_pct": "Interstitial/perivascular WGA fibrosis (%)",
     }
     ratio_metrics = {
-        "capillary_to_cm_ratio": ("n_capillaries_in_roi", "n_cm_in_roi", 1.0),
+        "capillary_to_cm_ratio": ("capillaries_on_ratio_cm", "n_cm_in_roi", 1.0),
         "capillary_density_per_mm2": ("n_capillaries_in_roi", "roi_area_mm2", 1.0),
         "cm_density_per_mm2": ("n_cm_in_roi", "roi_area_mm2", 1.0),
         "interstitial_wga_pct": ("wga_ecm_area_mm2", "wga_tissue_area_mm2", 100.0),
@@ -242,7 +277,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
             raise ValueError("dapi.enabled=on but no DAPI channel")
         idx = {r: info.channel_index(roles[r]) for r in ("WGA", "IB4", *(["DAPI"] if use_dapi else []))}
         notes: list[str] = []
-        px = info.pixel_size.x_um
+        px, py = info.pixel_size.x_um, info.pixel_size.y_um
         if not info.pixel_size.is_isotropic:
             notes.append("anisotropic pixels: areas use x*y, lengths use x")
         img = image[:, 0] if image.shape[1] == 1 else image.max(axis=1)
@@ -257,18 +292,33 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         if on_disk:
             lab_dir.mkdir(parents=True, exist_ok=True)
 
-        calib = [read_tile(img, t) for t in grid.sample(p.tiling.calibration_tiles)]
-
-        # 0. Smart ROI gate: before any Cellpose/MPS model is created (Ollama is unloaded inside)
+        # 0. Akıllı ROI kapısı: herhangi bir Cellpose/MPS modeli oluşturulmadan önce
         sroi = self._smart_roi_gate(img, idx, px, sample, out_dir, notes)
         skip = sroi.skip_tiles(grid)
+        # doku maskesi (F3); eşikler yalnız doku içeren, kapıdan geçen karolardan (F2)
+        tm, sig = p.tissue_mask, p.segmentation.smooth_sigma_um
+        tissue_thr, ok, f_ok = section_tissue(img, idx["WGA"], px, sig, tm)
+        ok = ok & ~sroi.lowres(ok.shape, f_ok)
+        calib = [read_tile(img, t) for t in calibration_tiles(grid, p.tiling.calibration_tiles, ok, f_ok,
+                                                              tm.calibration_min_tissue_frac)]
         seg = self._segmenter(px, idx["WGA"], device.name)
         seg.calibrate(calib)
         caps_det = capillary_detector(p.capillaries, idx["IB4"], px)
         caps_det.calibrate(calib)
 
         # 1-2. cardiomyocytes
-        cres = run_tiled(img, seg, grid, measure=measure_cells(px, idx["WGA"]),
+        segment: Callable[[np.ndarray], np.ndarray] = seg
+        if tissue_thr is not None:
+            def tissue_of(sm: np.ndarray) -> np.ndarray:
+                return tissue_pixels(sm, tissue_thr, tm.fill_holes_um2 / (px * py))
+
+            if isinstance(seg, ClassicalCardiomyocyteSegmenter):
+                seg.tissue_fn = tissue_of
+            else:  # Cellpose: dokuda olmayan nesneler sonradan silinir
+                def segment(d: np.ndarray) -> np.ndarray:
+                    return drop_outside_tissue(seg(d), tissue_of(_smooth(d[idx["WGA"]], sig / px)),
+                                               tm.min_cell_tissue_frac)
+        cres = run_tiled(img, segment, grid, measure=measure_cells(px, idx["WGA"], py),
                          label_path=lab_dir / "cells.zarr" if on_disk else None,
                          on_tile=self.tile_hook("cardiomyocytes (WGA)", grid), skip=skip)
         cells = classify_cells(cres.objects, p.filters) if not cres.objects.empty else cres.objects
@@ -283,14 +333,17 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         roi, f = cross_sectional_roi(cres.labels, accepted_ids, px, p.roi,
                                      empty_objects(cells) if len(cells) else None)
         roi &= ~sroi.lowres(roi.shape, f)
-        roi_area_mm2 = float(roi.sum()) * (px * f) ** 2 / 1e6
+        roi_area_mm2 = float(roi.sum()) * (px * f) * (py * f) / 1e6
         if len(cells):
             cells["in_roi"] = _in_roi(roi, f, cells["centroid_y_px"], cells["centroid_x_px"])
-        cm_for_ratio = cells[cells["in_roi"] & (cells["area_um2"] >= p.filters.min_area_um2)
-                             & ~cells["truncated"]] if len(cells) else cells
+            # oran paydası yalnız şekil filtresinden geçen profiller (C13)
+            cells["in_ratio"] = (cells["in_roi"] & (cells["area_um2"] >= p.filters.min_area_um2)
+                                 & ~cells["truncated"] & ~cells["shape_rejected"])
+            cells["capillary_share"] = 0.0
+        cm_for_ratio = cells[cells["in_ratio"]] if len(cells) else cells
 
         # 4. capillaries
-        kres = run_tiled(img, caps_det, grid, measure=measure_blobs(px, idx["IB4"]),
+        kres = run_tiled(img, caps_det, grid, measure=measure_blobs(px, idx["IB4"], py),
                          label_path=lab_dir / "capillaries.zarr" if on_disk else None,
                          on_tile=self.tile_hook("capillaries (IB4)", grid, paint=False), skip=skip)
         caps = kres.objects
@@ -306,10 +359,16 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
                                in_roi=_in_roi(roi, f, caps["centroid_y_px"], caps["centroid_x_px"]))
             caps["kept"] = caps["valid"] & ~caps["in_cm_interior"]
             caps["counted"] = caps["kept"] & caps["in_roi"]
+            # oran payı (HeartJ): kapiller 2 µm içindeki profillere eşit paylaşılır, paya
+            # yalnız oran hücrelerine düşen kısım girer (C13 ile birlikte bozuk profilin kapilleri düşer)
+            caps, share = _ratio_shares(caps, cells, cm_for_ratio, cres.labels, p, px)
+            if len(cells):
+                cells["capillary_share"] = cells["label"].map(share).fillna(0.0).to_numpy()
             caps["reject_reason"] = np.select(
                 [large.to_numpy(), ~valid.to_numpy(), in_cmi, ~caps["in_roi"].to_numpy()],
                 ["large_vessel", "size_shape", "inside_cardiomyocyte", "outside_roi"], default="")
         n_caps = int(caps["counted"].sum()) if len(caps) else 0
+        caps_on_ratio = float(caps["ratio_share"].sum()) if len(caps) else 0.0
 
         # 5. DAPI
         nuclei = pd.DataFrame()
@@ -317,9 +376,11 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         if use_dapi:
             ndet = nucleus_detector(p.dapi, idx["DAPI"], px)
             ndet.calibrate(calib)
-            nres = run_tiled(img, ndet, grid, measure=measure_blobs(px, idx["DAPI"]),
+            nres = run_tiled(img, ndet, grid, measure=measure_blobs(px, idx["DAPI"], py),
                              on_tile=self.tile_hook("nuclei (DAPI)", grid, paint=False), skip=skip)
             nuclei = nres.objects
+            if not len(cells):  # hucre yok: cekirdekler siniflanamaz, bos sonuc (F7)
+                nuclei = nuclei.iloc[0:0]
             if len(nuclei):
                 nuclei = nuclei[(nuclei["area_um2"] >= p.dapi.min_area_um2)
                                 & (nuclei["area_um2"] <= p.dapi.max_area_um2)].copy()
@@ -346,8 +407,9 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
                                                     ["cardiomyocyte", "endothelial"], default="interstitial")
             mn = nuclei[nuclei["myocyte_nucleus"]] if len(nuclei) else nuclei
             per_cell = mn.groupby("cell_label").size() if len(mn) else pd.Series(dtype=int)
-            cells["n_nuclei"] = cells["label"].map(per_cell).fillna(0).astype(int)
-            acc = cells[cells["accepted"]]
+            if len(cells):
+                cells["n_nuclei"] = cells["label"].map(per_cell).fillna(0).astype(int)
+            acc = cells[cells["accepted"]] if len(cells) else cells
             dapi_summary.update({
                 "dapi_threshold": ndet.threshold,
                 "n_nuclei_in_roi": int(nuclei["in_roi"].sum()) if len(nuclei) else 0,
@@ -415,6 +477,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         summary: dict[str, Any] = {
             "pixel_size_um": px, "calibration_source": info.pixel_size.source,
             "image_area_mm2": h * w * px * px / 1e6,
+            "empty_section": not len(cells),
             "n_objects": int(len(cells)), "n_cm_accepted": int(len(acc)),
             "n_rejected_shape": int((cells["shape_rejected"] & ~cells["accepted"]).sum()) if len(cells) else 0,
             **{f"n_rejected_{k}": int(reasons.get(k, 0)) for k in RULES},
@@ -424,7 +487,8 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
             "n_capillaries_in_roi": n_caps,
             "capillary_density_per_mm2": n_caps / roi_area_mm2 if roi_area_mm2 > 0 else float("nan"),
             "cm_density_per_mm2": len(cm_for_ratio) / roi_area_mm2 if roi_area_mm2 > 0 else float("nan"),
-            "capillary_to_cm_ratio": n_caps / len(cm_for_ratio) if len(cm_for_ratio) else float("nan"),
+            "capillaries_on_ratio_cm": caps_on_ratio,
+            "capillary_to_cm_ratio": caps_on_ratio / len(cm_for_ratio) if len(cm_for_ratio) else float("nan"),
             "n_capillary_candidates_rejected": int((~caps["valid"]).sum()) if len(caps) else 0,
             "n_capillaries_large_vessel": int(caps["large_vessel"].sum()) if len(caps) else 0,
             "n_capillaries_inside_cm_interior": int(caps["in_cm_interior"].sum()) if len(caps) else 0,
@@ -435,6 +499,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
             "device": device.name, "device_reason": device.reason,
             "n_tiles": grid.n_tiles, "tile_px": grid.tile, "overlap_px": grid.overlap,
             "n_truncated_objects": int(cells["truncated"].sum()) if len(cells) else 0,
+            "tissue_threshold": tissue_thr,
             **seg.describe(), **caps_det.describe(),
         }
         if summary["n_truncated_objects"]:

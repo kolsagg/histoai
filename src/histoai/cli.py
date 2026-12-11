@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import logging
 import os
@@ -12,7 +14,9 @@ from typing import Annotated
 
 import dask
 import typer
+from typer.core import TyperGroup
 
+from histoai.cli_common import JsonOpt, agent_errors
 from histoai.core.device import select_device
 from histoai.core.provenance import RunRecord
 from histoai.core.settings import Settings
@@ -20,13 +24,30 @@ from histoai.io import ChannelMapper, SeriesInfo, open_image
 from histoai.io.export import write_ome_zarr
 from histoai.qc import save_thumbnail
 
-app = typer.Typer(add_completion=False, no_args_is_help=True,
+
+class _AgentGroup(TyperGroup):
+    """``--json`` kipinde argüman hataları da zarf olur, stderr boş kalır (histoai.agent.json_mode)."""
+
+    def main(self, args=None, prog_name=None, complete_var=None, standalone_mode=True, **extra):
+        argv = list(sys.argv[1:] if args is None else args)
+        if "--json" not in argv:
+            return super().main(args, prog_name, complete_var, standalone_mode, **extra)
+        from histoai.agent.json_mode import json_main, target_project
+
+        command = argv[0] if argv and argv[0] in self.commands else "unknown"  # ajana yalnız kayıtlı komut adı
+        json_main(lambda: super(_AgentGroup, self).main(argv, prog_name, complete_var, False, **extra), command,
+                  target_project(self, argv))
+
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, cls=_AgentGroup,
                   help="HistoAI: reproducible histology quantification.")
 sheet_app = typer.Typer(no_args_is_help=True, help="Sample sheet tools.")
 app.add_typer(sheet_app, name="sheet")
+from histoai.cli_eval import eval_app  # noqa: E402
 from histoai.hitl.cli import hitl_app  # noqa: E402
 
 app.add_typer(hitl_app, name="hitl")
+app.add_typer(eval_app, name="eval")
 
 log = logging.getLogger("histoai")
 
@@ -38,8 +59,6 @@ ChannelOrderOpt = Annotated[
 PixelOpt = Annotated[
     float | None, typer.Option(help="Override µm/px (recorded as user_override). Avoid.")
 ]
-
-
 def _setup(verbose: bool, settings_path: Path | None) -> Settings:
     logging.basicConfig(level=logging.DEBUG if verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
@@ -206,6 +225,26 @@ REPORT_KEYS = {
 }
 
 
+def _analyze_json(run, settings_path: Path | None, out: Path | None, stain: str, sheet: Path) -> None:
+    """``analyze --json``: normal koşu çıktısı atılır (kesit değerleri ajana gitmez); zarfta yalnız run_id
+    ve başarılı/hatalı kesit sayısı olur."""
+    from histoai.agent import AgentError, collect_status, run_json
+    from histoai.metadata import SampleSheet
+
+    def go() -> tuple:
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                run()
+            except typer.Exit as e:  # insan kipindeki hata metni stderr'e (günlüğe) gitti
+                raise AgentError("bad_args") from e
+        n_runs = len({x.stain for x in SampleSheet.load(sheet).samples}) if stain == "all" else 1
+        runs = collect_status(Settings.load(settings_path).resolve_output_dir(out))["runs"][:n_runs]
+        failed = sum(r["sections_failed"] for r in runs)
+        return {"n_sections_ok": sum(r["sections_done"] for r in runs), "n_sections_failed": failed}, runs[0]["run_id"]
+
+    run_json("analyze", go)
+
+
 @app.command()
 def analyze(
     sheet: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Sample sheet")],
@@ -218,7 +257,8 @@ def analyze(
     model: Annotated[str | None, typer.Option(
         help="Cellpose model: registry ref (wga_ib4/heart/v002, .../latest), built-in name or weights file. "
         "Implies --backend cellpose")] = None,
-    models_dir: Annotated[Path | None, typer.Option(help="Model registry root (else HISTOAI_MODELS_DIR, ./models)")] = None,
+    models_dir: Annotated[Path | None, typer.Option(help="Model registry root (else HISTOAI_MODELS_DIR, else <project>/03_models "
+                                                  "when the sheet is a project's sample_sheet.csv, else ./models)")] = None,
     animal: Annotated[list[str] | None, typer.Option(help="Only these animal IDs (repeatable)")] = None,
     reader: ReaderOpt = "auto",
     workers: Annotated[int, typer.Option(help="dask threads for reading")] = 4,
@@ -228,6 +268,7 @@ def analyze(
                                        "(finished tiles painted green, empty background grey)")] = True,
     live_every: Annotated[int | None, typer.Option(help="Refresh the live preview every N tiles "
                                                    "(default 5 on MPS/CUDA, 1 on CPU)")] = None,
+    json_out: JsonOpt = False,
 ) -> None:
     """Run a stain plugin on every matching section of a sample sheet. Writes per-section
     tables (CSV + Parquet), QC overlays, a section table and parameter/run snapshots."""
@@ -236,6 +277,9 @@ def analyze(
     from histoai.core.engine import analyze_sheet
     from histoai.metadata import SampleSheet
 
+    if json_out:
+        _analyze_json(lambda: analyze(sheet, stain, out, params, backend, model, models_dir, animal, reader, workers,
+                                      settings_path, verbose, live, live_every, False), settings_path, out, stain, sheet)
     settings = _setup(verbose, settings_path)
     try:
         out_dir = settings.resolve_output_dir(out)
@@ -258,9 +302,20 @@ def analyze(
                 typer.echo(f"== {st}")
                 analyze(sheet, st, out_dir / st, pf, backend if st == "wga_ib4" else None,
                         model if st == "wga_ib4" else None, models_dir, animal, reader, workers, settings_path, verbose,
-                        live, live_every)
+                        live, live_every, False)
         typer.echo(f"next: histoai aggregate {' '.join(str(out_dir / st) for st in stains)} --out {out_dir / 'aggregate'}")
         return
+    from histoai.hitl.registry import ENV_MODELS_DIR, project_models_dir
+    from histoai.proposals.defaults import project_defaults
+    from histoai.ui.core import ProjectPaths, merge
+
+    # model kaydı ayarlar kurulmadan seçilir: varsayılan model (kapıdan geçen best) bu kayıttan çözülür
+    if models_dir:
+        os.environ[ENV_MODELS_DIR] = str(models_dir)
+    elif sheet.name == ProjectPaths(sheet.parent).sample_sheet.name:  # proje kökündeki liste: kayıt projenin
+        os.environ[ENV_MODELS_DIR] = str(project_models_dir(sheet.resolve().parent))
+    with agent_errors():  # proje varsayılanları (kapıdan geçen öneriler, numune listesinin klasöründe) --params'ın altında
+        p = merge(project_defaults(sheet.parent, stain), p)
     if backend:
         p.setdefault("segmentation", {})["backend"] = backend
     from histoai.plugins import get_plugin
@@ -270,10 +325,8 @@ def analyze(
         typer.echo(f"--backend/--model do not apply to the {stain} plugin", err=True)
         raise typer.Exit(2)
     if model:
-        from histoai.hitl.registry import ENV_MODELS_DIR, ModelRegistry, is_registry_ref
+        from histoai.hitl.registry import ModelRegistry, is_registry_ref
 
-        if models_dir:
-            os.environ[ENV_MODELS_DIR] = str(models_dir)
         if is_registry_ref(model):
             try:
                 model = "registry:" + ModelRegistry().resolve(model).ref  # pin "latest" in the snapshot
@@ -480,6 +533,134 @@ def device(prefer: str = "auto") -> None:
                f"python {sys.version.split()[0]}; cpus {os.cpu_count()}")
 
 
+# --------------------------------------------------------------------------- agent (--json)
+@app.command()
+def status(
+    path: Annotated[Path, typer.Argument(help="Project folder or `histoai analyze --out` folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """State of the analysis runs (running / done / failed), sections processed and duration."""
+    from histoai.agent import collect_status, run_json
+
+    if json_out:
+        run_json("status", lambda: collect_status(path))
+    with agent_errors():
+        runs = collect_status(path)["runs"]
+    for r in runs:
+        failed = f"  failed at {r['failed_section']}" if r.get("failed_section") else ""
+        typer.echo(f"{r['stain']}: {r['state']}  {r['sections_done']}/{r['sections_total']} sections  "
+                   f"{r['duration_s']}s  {r['run_id'] or ''}{failed}")
+
+
+# --------------------------------------------------------------------------- öneri akışı (#9)
+def _proposal_view(p: dict) -> dict:
+    return {"proposal_id": p["id"], "status": p["status"], "stain": p["stain"],
+            "changed_keys": list(p["diff"]), "n_changes": len(p["diff"])}
+
+
+@app.command()
+def propose(
+    set_: Annotated[list[str], typer.Option("--set", help="Setting change KEY=VALUE (dotted key of the stain's "
+                                            "parameter model, VALUE as JSON), repeatable")],
+    rationale: Annotated[str, typer.Option(help="Why this change")],
+    expected: Annotated[str, typer.Option(help="Expected effect")] = "",
+    stain: Annotated[str, typer.Option(help="Plugin key (see `histoai plugins`)")] = "wga_ib4",
+    path: Annotated[Path, typer.Option(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Propose a setting change. Writes a pending proposal file; it never changes any setting.
+    Only the researcher can approve it, in the UI (exit code 5 = awaiting approval)."""
+    from histoai.agent import AgentError, ExitCode, run_json
+    from histoai.proposals import create_proposal
+
+    def go() -> tuple:
+        values = {}
+        for item in set_:
+            key, sep, raw = item.partition("=")
+            if not sep:
+                raise AgentError("invalid_proposal")
+            try:
+                values[key] = json.loads(raw)
+            except ValueError:
+                values[key] = raw
+        p = create_proposal(path, stain, values, rationale, expected)
+        return _proposal_view(p), None, ExitCode.AWAITING_APPROVAL
+
+    if json_out:
+        run_json("propose", go)
+    with agent_errors():
+        p = go()[0]
+    typer.echo(f"{p['proposal_id']}: {p['status']} ({', '.join(p['changed_keys'])}); approve it in the UI")
+    raise typer.Exit(int(ExitCode.AWAITING_APPROVAL))
+
+
+@app.command()
+def proposals(
+    path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """List the setting proposals and their status (bekliyor, onaylandı, reddedildi, kapıdan geçti, kapıda kaldı)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.proposals import STATUSES, list_proposals
+
+    def go() -> dict:
+        if not path.is_dir():
+            raise AgentError("project_not_found")
+        items = [_proposal_view(p) for p in list_proposals(path)]
+        return {"proposals": items, "counts": {s: sum(i["status"] == s for i in items) for s in STATUSES}}
+
+    if json_out:
+        run_json("proposals", go)
+    with agent_errors():
+        items = go()["proposals"]
+    for i in items:
+        typer.echo(f"{i['proposal_id']}: {i['status']}  {', '.join(i['changed_keys'])}")
+
+
+@app.command()
+def explain(
+    run: Annotated[str, typer.Argument(help="Run id as `histoai status` reports it (analyze_run_<UTC>)")],
+    path: Annotated[Path, typer.Argument(help="Project folder or `histoai analyze --out` folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Which settings and which model a run used (numeric/boolean settings only, no data)."""
+    from histoai.agent import run_json
+    from histoai.agent.explain import explain_run
+
+    if json_out:
+        run_json("explain", lambda: explain_run(run, path))
+    with agent_errors():
+        s, _ = explain_run(run, path)
+    m = s["model"] or {}
+    typer.echo(f"{s['stain']}: backend {s['backend']}, model {m.get('name', m.get('kind', '-'))}")
+    for r in (*s["settings"], *s["flags"]):
+        typer.echo(f"  {r['key']} = {r['value']}")
+
+
+@app.command("roi-accuracy")
+def roi_accuracy(
+    path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """ROI classifier accuracy by animal-wise cross-validation (totals only)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.roi_classifier import accuracy_from_memory
+    from histoai.ui.core import ProjectPaths
+
+    def go() -> dict:
+        if not path.is_dir():
+            raise AgentError("project_not_found")
+        r = accuracy_from_memory(ProjectPaths(path).crops_root)
+        return {k: r[k] for k in ("method", "accuracy", "n_labels", "n_animals", "n_folds")}
+
+    if json_out:
+        run_json("roi-accuracy", go)
+    with agent_errors():
+        r = go()
+    acc = "-" if r["accuracy"] is None else f"{r['accuracy']:.3f}"
+    typer.echo(f"{r['method']}: accuracy {acc} ({r['n_labels']} labels, {r['n_animals']} animals, {r['n_folds']} folds)")
+
+
 # --------------------------------------------------------------------------- ui
 UI_THEME = {"theme.base": "dark", "theme.primaryColor": "#4FC3F7", "theme.backgroundColor": "#0E1117",
             "theme.secondaryBackgroundColor": "#1A1F2B", "theme.textColor": "#E6E6E6"}
@@ -511,6 +692,31 @@ def ui(
         raise typer.Exit(2)
     typer.echo(f"HistoAI UI on http://localhost:{port}  (Ctrl+C to stop)")
     raise typer.Exit(subprocess.call(ui_command(port, browser, theme)))
+
+
+# --------------------------------------------------------------------------- aday koşu ve kapı (#10)
+@app.command("proposal-run")
+def proposal_run(
+    proposal_id: Annotated[str, typer.Argument(help="Proposal id (see `histoai proposals`)")],
+    path: Annotated[Path, typer.Option(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Run a proposal approved in the UI as a candidate on the frozen test animals and put it through the
+    eval gate. geçti (exit 0): it becomes the project default; kaldı / veri yetmiyor (exit 4): the default
+    stays and the proposal is marked kapıda kaldı. Pending or unverifiable approvals are refused (exit 5)."""
+    from histoai.agent import run_json
+    from histoai.proposals.candidate import run_proposal
+
+    def go() -> tuple:
+        summary, code = run_proposal(path, proposal_id)
+        return summary, None, code
+
+    if json_out:
+        run_json("proposal-run", go)
+    with agent_errors():
+        s, _, code = go()
+    typer.echo(f"{s['proposal_id']}: {s['status']} (gate {s['decision']}: {', '.join(s['reasons'])})")
+    raise typer.Exit(int(code))
 
 
 if __name__ == "__main__":

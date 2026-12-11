@@ -19,9 +19,16 @@ def _params(path: Path | None) -> dict:
     return (yaml.safe_load(path.read_text()) or {}) if path else {}
 
 
-def _registry(models_dir: Path | None):  # noqa: ANN202
-    from histoai.hitl.registry import ModelRegistry
+def _registry(models_dir: Path | None, near: Path | None = None):  # noqa: ANN202
+    """Kayıt: açık --models-dir, yoksa ``near`` bir projenin içindeyse proje kaydı, yoksa ./models."""
+    from histoai.hitl.registry import ModelRegistry, project_models_dir
+    from histoai.ui.core import ProjectPaths
 
+    if models_dir is None and near is not None:
+        root = next((d for d in (near.resolve(), *near.resolve().parents)
+                     if ProjectPaths(d).sample_sheet.is_file()), None)
+        if root is not None:
+            return ModelRegistry(project_models_dir(root))
     return ModelRegistry(models_dir)
 
 
@@ -119,7 +126,7 @@ def train_cmd(
     data = _params(config)
     data |= {k: v for k, v in {"base_model": base_model, "epochs": epochs, "device": device}.items() if v is not None}
     cfg = TrainConfig.model_validate(data)
-    mv = train_model(dataset, cfg, _registry(models_dir))
+    mv = train_model(dataset, cfg, _registry(models_dir, dataset))
     typer.echo(f"registered {mv.ref} -> {mv.path}  (device {mv.info['device']['name']}, "
                f"{mv.info['dataset']['n_train']} train / {mv.info['dataset']['n_val']} val crops)")
     typer.echo(f"evaluate: histoai hitl eval {dataset} --model {mv.ref} --out <dir>")
@@ -141,16 +148,16 @@ def eval_cmd(
     import os
 
     from histoai.hitl.evaluate import evaluate_models
-    from histoai.hitl.registry import ENV_MODELS_DIR, is_registry_ref
+    from histoai.hitl.registry import ENV_MODELS_DIR, default_models_dir, is_registry_ref
 
-    if models_dir:
-        os.environ[ENV_MODELS_DIR] = str(models_dir)
+    reg = _registry(models_dir, dataset)  # evaluate_models kaydı ortam değişkeninden çözer
+    if models_dir or reg.root != default_models_dir():
+        os.environ[ENV_MODELS_DIR] = str(reg.root)
     models = [*(baseline or ["classical"]), *model]
     summary = evaluate_models(dataset, models, out, split=split, iou_threshold=iou, params=_params(params))
     cols = ["model", "n_crops", "precision", "recall", "f1", "mean_matched_iou", "pixel_iou", "csa_rel_err"]
     typer.echo(summary[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     if record:
-        reg = _registry(models_dir)
         for m in model:
             if is_registry_ref(m):
                 mv = reg.resolve(m)
@@ -164,7 +171,7 @@ def eval_cmd(
 @hitl_app.command("models")
 def models_cmd(models_dir: ModelsDirOpt = None, as_json: bool = False) -> None:
     """List registered model versions."""
-    reg = _registry(models_dir)
+    reg = _registry(models_dir, Path.cwd())
     items = reg.all()
     if as_json:
         typer.echo(json.dumps([{"ref": m.ref, **m.info} for m in items], indent=2, default=str))

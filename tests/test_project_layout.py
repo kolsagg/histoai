@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
+import pytest
 from typer.testing import CliRunner
 
 from histoai.aggregate.export import export_results, find_analysis_runs
@@ -85,3 +86,65 @@ def test_save_project_sheet_backs_up(study: Path, tmp_path: Path) -> None:
     assert path == proj.sample_sheet and backup is None
     _, backup = core.save_project_sheet(df, proj)
     assert backup is not None and backup.parent == proj.internal / "sheet_backups" and backup.read_text()
+
+
+def _deny(root: Path) -> list[str]:
+    return json.loads((root / ".claude" / "settings.json").read_text())["permissions"]["deny"]
+
+
+def test_project_gets_deny_rules(tmp_path: Path) -> None:
+    proj = core.project_paths(tmp_path / "p")
+    deny = _deny(proj.root)
+    assert all(r.startswith(("Read(", "Edit(")) for r in deny)
+    # onay/varsayılan dosyaları ve izin dosyası ajanın dosya araçlarıyla yazılamaz; imza anahtarı okunamaz;
+    # aday koşu klasörü (kesit bazında sonuç) okunamaz
+    for rule in ("Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(~/.histoai/**)", "Edit(~/.histoai/**)",
+                 "Read(/.histoai/candidates/**)"):
+        assert rule in deny, rule
+    for name in core.PROJECT_SUBDIRS.values():
+        assert any(name in r for r in deny), name
+    # model kaydı: model.json eğitim hayvanlarını ve veri yolunu tutar, best.json varsayılan modeli seçer (D1)
+    assert "Read(/03_models/**)" in deny and "Edit(/03_models/**)" in deny
+    assert any(r.endswith(".lif)") for r in deny) and any(r.endswith(".ome.tif)") for r in deny)
+    # büyük harfli uzantılar ve zarr dizin deposu ayrı kural olarak kapalı (.TIF, .CZI, .LIF, .ZARR)
+    for rule in ("Read(//**/*.TIF)", "Read(//**/*.CZI)", "Read(//**/*.LIF)", "Read(//**/*.OME.TIF)",
+                 "Read(//**/*.zarr/**)", "Read(//**/*.ZARR)", "Read(//**/*.ZARR/**)"):
+        assert rule in deny, rule
+
+
+def test_existing_settings_kept_and_no_duplicates(tmp_path: Path) -> None:
+    root = tmp_path / "p"
+    (root / ".claude").mkdir(parents=True)
+    existing = {"model": "x", "permissions": {"allow": ["Bash(ls)"], "deny": ["Read(secret)"]}}
+    (root / ".claude" / "settings.json").write_text(json.dumps(existing))
+    core.project_paths(root)
+    first = json.loads((root / ".claude" / "settings.json").read_text())
+    assert first["model"] == "x" and first["permissions"]["allow"] == ["Bash(ls)"]
+    assert first["permissions"]["deny"][0] == "Read(secret)" and len(first["permissions"]["deny"]) > 1
+    core.project_paths(root)
+    assert json.loads((root / ".claude" / "settings.json").read_text()) == first
+
+
+def test_moved_approval_key_folder_is_denied_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # anahtar ortam değişkeniyle başka klasöre taşınırsa izin dosyası o klasörü de kapatır
+    key = tmp_path / "keys" / "approval.key"
+    monkeypatch.setenv("HISTOAI_APPROVAL_KEY", str(key))
+    deny = _deny(core.project_paths(tmp_path / "p").root)
+    posix = key.parent.resolve().as_posix()
+    if posix[1:2] == ":":  # Windows: C:/x -> /c/x (Claude Code izin yolu biçimi)
+        posix = f"/{posix[0].lower()}{posix[2:]}"
+    for tool in ("Read", "Edit"):
+        assert f"{tool}(/{posix}/**)" in deny
+
+
+def test_sample_sheet_and_its_backups_and_jpeg_are_denied(tmp_path: Path) -> None:
+    # numune listesi hayvan/kesit kimliği, grup etiketi ve görüntü yolu tutar (P4)
+    deny = _deny(core.project_paths(tmp_path / "p").root)
+    for rule in ("Read(/sample_sheet.csv)", "Read(/.histoai/sheet_backups/**)", "Read(//**/*.jpeg)"):
+        assert rule in deny, rule
+
+
+def test_agent_cannot_write_into_the_manual_or_analysis_folder(tmp_path: Path) -> None:
+    # eval yalnız 05_manual/ tablosunu ve gerçek analiz koşusunu okur; ajan ikisine de yazamamalı (P3)
+    deny = _deny(core.project_paths(tmp_path / "p").root)
+    assert "Edit(/05_manual/**)" in deny and "Edit(/01_analysis/**)" in deny
