@@ -20,6 +20,7 @@ from scipy.spatial.distance import cdist
 
 from histoai.agent.contract import AgentError
 from histoai.eval.project import _project
+from histoai.eval.tables import PROGRAM_COLUMNS
 
 POINTS_NAME = "capillary_points.csv"
 POINTS_OUT = "points_sections.csv"
@@ -65,15 +66,18 @@ def _program_points(runs: list[Path]) -> dict[tuple[str, str], np.ndarray]:
     out: dict[tuple[str, str], np.ndarray] = {}
     for d in sorted(runs, key=lambda d: (d / "sections.csv").stat().st_mtime):
         sec = pd.read_csv(d / "sections.csv", dtype={"animal_id": str, "section_id": str})
-        for key in zip(sec["animal_id"], sec["section_id"], strict=True):
-            out[key] = np.empty((0, 2))  # kapiller tablosu boşsa dosyada satır olmaz
+        # kapiller ölçümü olmayan satır yer tutucudur, eşleşmiş sayılmaz; kapiller tablosu boşsa dosyada satır olmaz
+        real = sec[sec.get(PROGRAM_COLUMNS["capillary_density"], pd.Series(index=sec.index)).notna()]
+        for key in zip(real["animal_id"], real["section_id"], strict=True):
+            out[key] = np.empty((0, 2))
         for f in d.glob("*/*/capillaries.csv"):
             t = pd.read_csv(f, dtype={"animal_id": str, "section_id": str})
             if t.empty or "counted" not in t:
                 continue
             t = t[t["counted"].astype(bool)]
             for key, g in t.groupby(["animal_id", "section_id"]):
-                out[key] = g[["centroid_x_um", "centroid_y_um"]].to_numpy(float)
+                if key in out:
+                    out[key] = g[["centroid_x_um", "centroid_y_um"]].to_numpy(float)
     return out
 
 
@@ -93,7 +97,8 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     path = manual_dir / POINTS_NAME
     if not path.is_file():
         raise AgentError("points_not_found")
-    points, program = load_points(path), _program_points(runs)
+    # yalnız en son tek koşu: koşulardan kesit kesit karışım, eksik kesitli iki çağrıyı tam gösterebilir (B1)
+    points, program = load_points(path), _program_points([max(runs, key=lambda d: (d / "sections.csv").stat().st_mtime)])
     # test hayvanları ayar aramasına hiç girmez (yerel tabloya da)
     points = points[~points["animal_id"].isin(_excluded_animals(manual_dir, set(points["animal_id"])))]
     rows, missing = [], 0

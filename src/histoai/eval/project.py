@@ -92,7 +92,9 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
         raise AgentError("not_found")
     _, manual_dir = _project(root)
     man = read_manual(root, manual, column_map)
-    paired, unused = pair(load_program(runs), man)
+    # yalnız en son tek koşu: koşulardan kesit kesit karışım, eksik kesitli iki çağrıyı tam gösterebilir (B1)
+    latest = max(runs, key=lambda d: (d / "sections.csv").stat().st_mtime)
+    paired, unused = pair(load_program([latest]), man)
     if paired.empty:
         raise AgentError("eval_no_match")
     # test hayvanları ayar aramasına hiç girmez (yerel tablolara da)

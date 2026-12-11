@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,8 @@ def _project(root: Path, manual: dict[tuple[str, str], np.ndarray], prog: dict[t
     """Koşu klasörü (sections.csv + kesit başına capillaries.csv) ve nokta tablosu."""
     run = root / "01_analysis" / "run"
     run.mkdir(parents=True)
-    pd.DataFrame([{"animal_id": a, "section_id": s, "csa_um2_mean": 400.0} for a, s in prog]
+    pd.DataFrame([{"animal_id": a, "section_id": s, "csa_um2_mean": 400.0,
+                   "capillary_density_per_mm2": 1000.0 + len(pts)} for (a, s), pts in prog.items()]
                  ).to_csv(run / "sections.csv", index=False)
     for (a, s), pts in prog.items():
         d = run / a / f"heart_wga_ib4_{s}"
@@ -141,3 +143,30 @@ def test_a_marked_section_missing_from_the_run_withholds_every_number(tmp_path: 
     s = json.loads(res.stdout)["summary"]
     assert s["status"] == "veri yetmiyor" and (s["n_sections"], s["n_sections_missing"]) == (11, 1)
     assert not {"tp", "fp", "fn", "f1", "count_error_percent", "direction"} & set(s)
+
+
+def test_placeholder_section_without_program_output_does_not_count_as_paired(tmp_path: Path) -> None:
+    # sections.csv satırı var ama kapiller ölçümü yok (yer tutucu): eşleşmiş sayılmaz, sayılar verilmez
+    man = {(a, "S1"): _grid(10) for a in ANIMALS}
+    run = _project(tmp_path, man, man)
+    sec = pd.read_csv(run / "sections.csv", dtype={"animal_id": str, "section_id": str})
+    sec.loc[0, "capillary_density_per_mm2"] = np.nan
+    sec.to_csv(run / "sections.csv", index=False)
+    res = _run(tmp_path)
+    assert res.exit_code == 4, res.stdout
+    s = json.loads(res.stdout)["summary"]
+    assert s["status"] == "veri yetmiyor" and s["n_sections_missing"] == 1 and "tp" not in s
+
+
+def test_points_use_only_the_latest_run_and_never_mix_runs(tmp_path: Path) -> None:
+    man = {(a, "S1"): _grid(10) for a in ANIMALS}
+    run = _project(tmp_path, man, man)
+    newer = tmp_path / "01_analysis" / "yeni"
+    newer.mkdir()
+    pd.read_csv(run / "sections.csv").iloc[:1].to_csv(newer / "sections.csv", index=False)
+    old = (run / "sections.csv").stat().st_mtime
+    os.utime(newer / "sections.csv", (old + 10, old + 10))
+    res = _run(tmp_path)
+    assert res.exit_code == 4, res.stdout
+    s = json.loads(res.stdout)["summary"]
+    assert s["status"] == "veri yetmiyor" and (s["n_sections"], s["n_sections_missing"]) == (1, 5)

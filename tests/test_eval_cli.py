@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -200,3 +201,18 @@ def test_compare_withholds_numbers_when_the_run_lacks_a_measured_section(project
     assert set(by["csa"]) == {"measurement", "n_sections", "n_animals", "n_sections_eligible"}
     assert (by["csa"]["n_sections"], by["csa"]["n_sections_eligible"]) == (15, 16)
     assert ("percent_error" in by["capillary_density"]) == (drop == "one_measurement")
+
+
+def test_compare_uses_only_the_latest_run_and_never_mixes_runs(project: dict) -> None:
+    # eski tam koşu + yeni tek kesitlik koşu: kesit kesit "en son" karışımı tam kapsama gibi görünmesin
+    newer = project["root"] / "01_analysis" / "tek_kesit"
+    newer.mkdir()
+    sec = pd.read_csv(project["run"] / "sections.csv", dtype={"animal_id": str, "section_id": str})
+    sec.iloc[:1].assign(csa_um2_mean=1.0).to_csv(newer / "sections.csv", index=False)
+    old = (project["run"] / "sections.csv").stat().st_mtime
+    os.utime(newer / "sections.csv", (old + 10, old + 10))
+    res = _compare(project)
+    assert res.exit_code == 4, res.stdout
+    s = _safe(project, res)["summary"]
+    assert s["status"] == "veri yetmiyor"
+    assert all(m["n_sections"] == 1 and "percent_error" not in m for m in s["measurements"])

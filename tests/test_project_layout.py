@@ -138,6 +138,7 @@ def test_sample_sheet_and_its_backups_and_jpeg_are_denied(tmp_path: Path) -> Non
         assert rule in deny, rule
 
 
-def test_agent_cannot_write_into_the_manual_folder(tmp_path: Path) -> None:
-    # eval yalnız 05_manual/ içindeki tabloyu okur; ajan oraya kendi tablosunu yazamamalı (P3)
-    assert "Edit(/05_manual/**)" in _deny(core.project_paths(tmp_path / "p").root)
+def test_agent_cannot_write_into_the_manual_or_analysis_folder(tmp_path: Path) -> None:
+    # eval yalnız 05_manual/ tablosunu ve gerçek analiz koşusunu okur; ajan ikisine de yazamamalı (P3)
+    deny = _deny(core.project_paths(tmp_path / "p").root)
+    assert "Edit(/05_manual/**)" in deny and "Edit(/01_analysis/**)" in deny
