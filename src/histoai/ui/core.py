@@ -407,7 +407,7 @@ def registered_models(stain: str | None = None) -> list[str]:
 # ------------------------------------------------------------------ commands
 def cli_cmd(*args: str | Path) -> list[str]:
     """The exact ``histoai`` command, run with this interpreter (works without the console script)."""
-    return [sys.executable, "-m", "histoai.cli", *[str(a) for a in args]]
+    return [sys.executable, "-m", "histoai.cli", *[a.as_posix() if isinstance(a, Path) else str(a) for a in args]]
 
 
 def analyze_cmd(sheet: Path, out: Path, stain: str = "all", params: Path | None = None, model: str | None = None,
@@ -730,10 +730,10 @@ def dot_plot_frame(master: pd.DataFrame, feature: str, groups: Sequence[str], se
 def open_folder_cmd(path: Path) -> list[str]:
     system = platform.system()
     if system == "Darwin":
-        return ["open", str(path)]
+        return ["open", Path(path).as_posix()]
     if system == "Windows":
         return ["explorer", str(path)]
-    return ["xdg-open", str(path)]
+    return ["xdg-open", Path(path).as_posix()]
 
 
 def open_folder(path: Path) -> None:
