@@ -792,16 +792,11 @@ def eval_gate(
     except AgentError as e:
         typer.echo(f"{e.message} {e.suggestion}", err=True)
         raise typer.Exit(int(e.exit_code)) from e
+    # serbest kapı ajana açık: hata ve güven aralığı yazılmaz (ayrıntı UI'daki eval raporunda)
     typer.echo(f"gate: {out['decision']} ({', '.join(out['reasons'])}); {out['n_test_animals']} test animals, "
-               f"{out['ci_level']:.1%} CI, {out['n_sections_missing']} candidate sections missing")
+               f"{out['n_sections_missing']} candidate sections missing")
     for r in out["measurements"]:
-        if r["change"] == "too_few_animals":
-            typer.echo(f"  {r['measurement']}: too few animals ({r['n_animals']} < {out['min_animals']})")
-            continue
-        bar = "" if r["threshold"] is None else f", replicate bar {r['threshold']:.3g}%"
-        typer.echo(f"  {r['measurement']}: {r['change']}  error {r['current_error']:.3g}% -> "
-                   f"{r['candidate_error']:.3g}%  diff CI [{r['ci_low']:.3g}, {r['ci_high']:.3g}]  "
-                   f"({r['direction']}{bar})")
+        typer.echo(f"  {r['measurement']}: {r['n_animals']} animals, {r['n_sections']} sections")
     old = out["old_sets"]
     typer.echo(f"old approved sets: {old['n_sets']} ({old['n_checked']} checked, {old['n_worse']} worse)")
     if out["more_animals"] is not None:

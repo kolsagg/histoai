@@ -81,6 +81,7 @@ def test_passing_proposal_becomes_the_default_and_is_logged(tmp_path: Path, monk
     assert entry["proposal_id"] == pid and entry["decision"] == "geçti" and entry["applied"] is True
     assert entry["changes"] == {KEY: {"old": 1.0, "new": 1.2}} and entry["approved_by"] == "ui"
     assert {m["measurement"] for m in entry["measurements"]} == {"csa", "capillary_density"}
+    assert (tmp_path / "05_manual" / "gate_sets.json").is_file()  # geçen set eski onaylı setlere eklenir
 
 
 @pytest.mark.parametrize(("errs", "n", "decision"), [(WORSE, 12, "kaldı"), (BETTER, 6, "veri yetmiyor")])

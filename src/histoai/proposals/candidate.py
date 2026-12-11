@@ -98,8 +98,8 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
     shutil.rmtree(work, ignore_errors=True)
     current = run_analysis(project, stain, work / "current", None, test)
     cand = run_analysis(project, stain, work / "candidate", _nested(changes), test)
-    gate = gate_project(project, cand, current)
-    view = agent_view("eval gate", gate)  # kayda da yalnız ajana gidebilecek toplamlar girer
+    gate = gate_project(project, cand, current, record=True)  # eski onaylı setlere yalnız bu yol ekler
+    view = agent_view("proposal-run", gate)  # kayda da yalnız ajana gidebilecek toplamlar girer
     passed = gate["decision"] == "geçti"
     entry = {"proposal_id": proposal_id, "stain": stain, "at": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
              "decision": gate["decision"], "applied": passed, "changes": changes,
