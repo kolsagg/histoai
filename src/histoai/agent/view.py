@@ -50,11 +50,16 @@ VIEWS: dict[str, dict[str, Any]] = {
             "measurement": frozenset(MEASUREMENTS),
             "n_sections": int,
             "n_animals": int,
+            "n_sections_eligible": int,  # yalnız sayılar verilmediğinde: elle ölçülmüş uygun kesit sayısı
             "percent_error": float,
             "ccc": float,
             "direction": frozenset({"over", "under", "none"}),
         }],
         "manual_rows_unused": int,
+        # ayrım varsa yalnız ayarlama hayvanları; MIN_ANIMALS altında ölçüm sayıları verilmez
+        "status": frozenset({"ok", "veri yetmiyor"}),
+        "scope": frozenset({"tune", "all"}),
+        "min_animals": int,
     },
     "propose": {"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "changed_keys": [SETTING_KEY]},
     "proposals": {"proposals": [{"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "stain": PLUGIN_KEY,
@@ -67,6 +72,8 @@ VIEWS: dict[str, dict[str, Any]] = {
     "eval split": {"state": frozenset({"created", "unchanged", "extended"}), "n_tune": int, "n_test": int,
                    "n_added": int, "test_fraction": float, "seed": int},
     # karar, ölçüm başına toplam puan ve yön, sayılar; hayvan ya da kesit bazında değer yok
+    # serbest kapı: test hayvanlarında açık kahin olmasın diye yalnız karar, nedenler ve sayılar (hata, güven
+    # aralığı, ölçüm başına değişim yok); ayrıntı UI'da 05_manual/gate_result.json'dan
     "eval gate": {
         "decision": frozenset({"geçti", "kaldı", "veri yetmiyor"}),
         "reasons": [frozenset({"improved", "worse_measurement", "worse_old_set", "missing_sections",
@@ -75,14 +82,6 @@ VIEWS: dict[str, dict[str, Any]] = {
             "measurement": frozenset(MEASUREMENTS),
             "n_animals": int,
             "n_sections": int,
-            "current_error": float,
-            "candidate_error": float,
-            "ci_low": float,
-            "ci_high": float,
-            "change": frozenset({"better", "worse", "no_change", "too_few_animals"}),
-            "direction": frozenset({"over", "under", "none"}),
-            "threshold": float,
-            "more_test_animals": int,
         }],
         "n_test_animals": int,
         "n_unassigned_animals": int,
@@ -109,7 +108,9 @@ VIEWS: dict[str, dict[str, Any]] = {
     # yalnız toplamlar: kesit ya da hayvan bazında değer yok
     "eval points": {"n_sections": int, "n_animals": int, "n_sections_missing": int, "tp": int, "fp": int, "fn": int,
                     "tolerance_um": float, "f1": float, "count_error_percent": float,
-                    "direction": frozenset({"over", "under", "none"})},
+                    "direction": frozenset({"over", "under", "none"}),
+                    "status": frozenset({"ok", "veri yetmiyor"}), "scope": frozenset({"tune", "all"}),
+                    "min_animals": int},
     # yalnız anonim kesit kodu ve neden; gerçek adlar yerelde (05_manual/suggested_sections.csv)
     "eval suggest": {"sections": [{"code": SECTION_CODE, "reason": frozenset({"looks_wrong", "random"})}],
                      "n_suggested": int, "n_looks_wrong": int, "n_random": int, "n_candidates": int,
@@ -117,9 +118,22 @@ VIEWS: dict[str, dict[str, Any]] = {
 }
 
 
-# aday koşu + kapı: öneri durumu, kapı kararı ve ölçüm başına toplamlar (eval gate ile aynı şekil)
+# aday koşu + kapı (araştırmacının onayladığı tek değerlendirme): öneri durumu, kapı kararı ve ölçüm başına toplamlar
 VIEWS["proposal-run"] = {"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS,
-                         **{k: VIEWS["eval gate"][k] for k in ("decision", "reasons", "measurements", "n_test_animals")}}
+                         **{k: VIEWS["eval gate"][k] for k in ("decision", "reasons", "n_test_animals")},
+                         "measurements": [{
+                             "measurement": frozenset(MEASUREMENTS),
+                             "n_animals": int,
+                             "n_sections": int,
+                             "current_error": float,
+                             "candidate_error": float,
+                             "ci_low": float,
+                             "ci_high": float,
+                             "change": frozenset({"better", "worse", "no_change", "too_few_animals"}),
+                             "direction": frozenset({"over", "under", "none"}),
+                             "threshold": float,
+                             "more_test_animals": int,
+                         }]}
 
 
 def section_code(index: int) -> str:

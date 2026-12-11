@@ -137,6 +137,9 @@ class ModelRegistry:
         en yüksek sürümdür, kapıda kalan yeni model onu ilerletir ama ``best``i değil."""
         if decision != "geçti":
             return False
+        # kayan ref (latest/best/default) kapı koşusundan sonra başka sürüme kayabilir: yalnız sabit vNNN
+        if not _VERSION.match(ref.removeprefix(REGISTRY_PREFIX).strip("/").split("/")[-1]):
+            raise ValueError(f"{ref}: best can only advance to a pinned version (stain/organ/vNNN)")
         mv = self.resolve(ref)
         (self._dir(mv.stain, mv.organ) / BEST_FILE).write_text(
             json.dumps({"version": mv.version, "advanced_utc": datetime.now(UTC).isoformat()}))

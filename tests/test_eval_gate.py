@@ -15,6 +15,7 @@ from agent_privacy import assert_agent_safe
 from typer.testing import CliRunner
 
 from histoai.cli import app
+from histoai.eval.gate import gate_project
 
 runner = CliRunner()
 COLS = {"csa": "csa_um2_mean", "capillary_density": "capillary_density_per_mm2"}
@@ -72,6 +73,14 @@ def _split(root: Path) -> dict:
 def _gate(root: Path, cand: Path, cur: Path, *extra: str):
     return runner.invoke(app, ["eval", "gate", str(root), "--candidate", str(cand), "--current", str(cur),
                                *extra, "--json"])
+
+
+def _by(s: dict) -> dict:
+    return {m["measurement"]: m for m in s["measurements"]}
+
+
+# ajanın gördüğü kapı (eval gate): yalnız karar, nedenler ve sayılar; ölçüm başına yalnız bunlar (P2)
+AGENT_MEASUREMENT_KEYS = {"measurement", "n_animals", "n_sections"}
 
 
 # ----------------------------------------------------------------------------- split
@@ -137,14 +146,24 @@ def test_gate_passes_clear_improvement_and_reports_only_aggregates(tmp_path: Pat
     assert res.exit_code == 0 and res.stderr == "", res.stdout
     s = env["summary"]
     assert s["decision"] == "geçti" and s["reasons"] == ["improved"]
-    by = {m["measurement"]: m for m in s["measurements"]}
-    assert by["csa"]["change"] == "better" and by["capillary_density"]["change"] == "no_change"
-    assert by["csa"]["current_error"] == pytest.approx(20, abs=1) and by["csa"]["candidate_error"] == pytest.approx(5, abs=1)
-    assert by["csa"]["ci_high"] < 0 and by["csa"]["direction"] == "over" and by["csa"]["n_animals"] == 6
     assert s["n_test_animals"] == 6 and s["n_sections_missing"] == 0
-    # ajan yalnız toplamları görür: hayvan/kesit bazında değer ya da kimlik alanı yok
-    assert set(by["csa"]) <= {"measurement", "n_animals", "n_sections", "current_error", "candidate_error", "ci_low",
-                              "ci_high", "change", "direction", "threshold", "more_test_animals"}
+    # test hayvanlarında hata değeri, güven aralığı, ölçüm başına yön ajana gitmez (açık kahin değil)
+    assert all(set(m) == AGENT_MEASUREMENT_KEYS for m in s["measurements"]) and _by(s)["csa"]["n_animals"] == 6
+    full = _by(gate_project(tmp_path, cand, cur))  # ayrıntı yalnız Python/UI tarafında
+    assert full["csa"]["change"] == "better" and full["capillary_density"]["change"] == "no_change"
+    assert full["csa"]["current_error"] == pytest.approx(20, abs=1)
+    assert full["csa"]["candidate_error"] == pytest.approx(5, abs=1)
+    assert full["csa"]["ci_high"] < 0 and full["csa"]["direction"] == "over"
+
+
+def test_ad_hoc_gate_never_registers_a_set_and_its_text_has_no_errors(tmp_path: Path) -> None:
+    # yalnız onaylı öneri yolu (proposal-run) eski onaylı setlere ekler (P2)
+    cand, cur, _ = _scenario(tmp_path, {"csa": (0.05, 3), "capillary_density": (0.10, 2)})
+    assert _gate(tmp_path, cand, cur).exit_code == 0
+    human = runner.invoke(app, ["eval", "gate", str(tmp_path), "--candidate", str(cand), "--current", str(cur)])
+    assert human.exit_code == 0 and "gate: geçti (improved)" in human.stdout
+    assert "%" not in human.stdout and "CI [" not in human.stdout and "better" not in human.stdout
+    assert not (tmp_path / "05_manual" / "gate_sets.json").exists()
 
 
 def test_gate_fails_when_one_measurement_gets_worse(tmp_path: Path) -> None:
@@ -153,7 +172,7 @@ def test_gate_fails_when_one_measurement_gets_worse(tmp_path: Path) -> None:
     res = _gate(tmp_path, cand, cur)
     s = json.loads(res.stdout)["summary"]
     assert res.exit_code == 4 and s["decision"] == "kaldı" and s["reasons"] == ["worse_measurement"]
-    by = {m["measurement"]: m for m in s["measurements"]}
+    by = _by(gate_project(tmp_path, cand, cur))
     assert by["capillary_density"]["change"] == "worse" and by["capillary_density"]["ci_low"] > 0
     assert by["csa"]["change"] == "better"
 
@@ -163,10 +182,12 @@ def test_gate_says_not_enough_data_with_few_animals_and_how_many_more(tmp_path: 
     res = _gate(tmp_path, cand, cur)
     s = json.loads(res.stdout)["summary"]
     assert res.exit_code == 4 and s["decision"] == "veri yetmiyor" and s["reasons"] == ["too_few_animals"]
-    assert {m["change"] for m in s["measurements"]} == {"too_few_animals"}
-    assert all("current_error" not in m for m in s["measurements"])  # 3 hayvanın toplamı yazılmaz
     # 3 test hayvanı var, 6 gerekiyor; yeni hayvanların yarısı teste düşer: 6 hayvan, 12 kesit
-    assert s["measurements"][0]["more_test_animals"] == 3 and s["more_animals"] == 6 and s["more_sections"] == 12
+    assert s["more_animals"] == 6 and s["more_sections"] == 12
+    full = gate_project(tmp_path, cand, cur)["measurements"]
+    assert {m["change"] for m in full} == {"too_few_animals"}
+    assert all("current_error" not in m for m in full)  # 3 hayvanın toplamı UI'a da yazılmaz
+    assert full[0]["more_test_animals"] == 3
 
 
 def test_gate_does_not_pass_noise(tmp_path: Path) -> None:
@@ -175,8 +196,8 @@ def test_gate_does_not_pass_noise(tmp_path: Path) -> None:
     res = _gate(tmp_path, cand, cur)
     s = json.loads(res.stdout)["summary"]
     assert res.exit_code == 4 and s["decision"] == "veri yetmiyor" and s["reasons"] == ["ci_covers_zero"]
-    assert {m["change"] for m in s["measurements"]} == {"no_change"}
-    assert all(m["ci_low"] < 0 < m["ci_high"] for m in s["measurements"])
+    full = gate_project(tmp_path, cand, cur)["measurements"]
+    assert {m["change"] for m in full} == {"no_change"} and all(m["ci_low"] < 0 < m["ci_high"] for m in full)
 
 
 def test_gate_fails_when_candidate_drops_sections(tmp_path: Path) -> None:
@@ -189,8 +210,8 @@ def test_gate_fails_when_candidate_drops_sections(tmp_path: Path) -> None:
 
 def test_gate_fails_on_worsening_in_a_registered_old_set(tmp_path: Path) -> None:
     old_cand, old_cur, old = _scenario(tmp_path, {"csa": (0.05, 3), "capillary_density": (0.10, 2)})
-    first = json.loads(_gate(tmp_path, old_cand, old_cur).stdout)["summary"]
-    assert first["decision"] == "geçti" and first["old_sets"]["n_sets"] == 0  # geçen set kaydedilir
+    first = gate_project(tmp_path, old_cand, old_cur, record=True)  # onaylı öneri yolu: geçen set kaydedilir
+    assert first["decision"] == "geçti" and first["old_sets"]["n_sets"] == 0
     new = _truth(28, start=100)
     _write_manual(tmp_path, pd.concat([old, new]))
     assert _split(tmp_path)["n_added"] == 28
@@ -204,8 +225,7 @@ def test_gate_fails_on_worsening_in_a_registered_old_set(tmp_path: Path) -> None
     _write_run(cand / "new", new, {"csa": (0.00, 6), **keep})  # yeni hayvanlarda belirgin iyileşme
     res = _gate(tmp_path, cand, cur)
     s = json.loads(res.stdout)["summary"]
-    by = {m["measurement"]: m for m in s["measurements"]}
-    assert by["csa"]["change"] == "better"  # test kümesinin tamamında iyileşme var
+    assert _by(gate_project(tmp_path, cand, cur))["csa"]["change"] == "better"  # tüm test kümesinde iyileşme
     assert res.exit_code == 4 and s["decision"] == "kaldı" and s["reasons"] == ["worse_old_set"]
     assert s["old_sets"] == {"n_sets": 1, "n_checked": 1, "n_worse": 1}
 
@@ -215,8 +235,8 @@ def test_gate_uses_researchers_replicate_difference_as_the_bar(tmp_path: Path, r
     # %8 -> %2 hata: tekrar yoksa iyileşme; araştırmacının kendi tekrar farkı %10 ise ikisi de çıtanın altında
     cand, cur, _ = _scenario(tmp_path, {"csa": (0.02, 3), "capillary_density": (0.05, 2)},
                              cur={"csa": (0.08, 1), "capillary_density": (0.05, 2)}, replicate=replicate)
-    s = json.loads(_gate(tmp_path, cand, cur).stdout)["summary"]
-    assert s["decision"] == decision
+    assert json.loads(_gate(tmp_path, cand, cur).stdout)["summary"]["decision"] == decision
+    s = gate_project(tmp_path, cand, cur)
     for m in s["measurements"]:
         assert m["threshold"] == (None if replicate is None else pytest.approx(10.0))
     if replicate:
@@ -237,4 +257,15 @@ def test_gate_without_split_says_how_to_create_it(tmp_path: Path) -> None:
 def test_gate_human_output_shows_decision_and_exit_code(tmp_path: Path) -> None:
     cand, cur, _ = _scenario(tmp_path, {"csa": (0.05, 3), "capillary_density": (0.30, 4)})
     res = runner.invoke(app, ["eval", "gate", str(tmp_path), "--candidate", str(cand), "--current", str(cur)])
-    assert res.exit_code == 4 and "gate: kaldı (worse_measurement)" in res.stdout and "capillary_density: worse" in res.stdout
+    assert res.exit_code == 4 and "gate: kaldı (worse_measurement)" in res.stdout and "capillary_density" in res.stdout
+    assert "worse  error" not in res.stdout and "CI [" not in res.stdout
+
+
+@pytest.mark.parametrize("which", ["candidate", "current"])
+def test_gate_refuses_runs_outside_the_analysis_folder(tmp_path: Path, which: str) -> None:
+    # ajan 01_analysis'e yazamaz; başka bir klasöre koyduğu sahte koşuyu kapıya okutamamalı
+    cand, cur, truth = _scenario(tmp_path, CUR)
+    fake = _write_run(tmp_path / "sahte", truth, CUR)
+    res = _gate(tmp_path, *((fake, cur) if which == "candidate" else (cand, fake)))
+    env = assert_agent_safe(res.stdout, _write_sheet(tmp_path, truth), extra_paths=[tmp_path], stderr=res.stderr)
+    assert res.exit_code == 2 and env["error"]["code"] == "run_outside_analysis"

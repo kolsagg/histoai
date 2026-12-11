@@ -111,8 +111,10 @@ def _alpha(both: pd.DataFrame) -> float:
 
 
 def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None = None,
-                 column_map: Path | None = None) -> dict[str, Any]:
-    """Kapı kararı. Dönen sözlükte hayvan kimliği ve hayvan/kesit bazında değer yok (ajana gidebilir)."""
+                 column_map: Path | None = None, record: bool = False) -> dict[str, Any]:
+    """Kapı kararı. Dönen sözlükte hayvan kimliği ve hayvan/kesit bazında değer yok; ajana yalnız
+    ``agent_view("eval gate")`` süzgecinden gider (hata ve güven aralığı yok). ``record``: geçen kesit seti
+    eski onaylı setlere eklenir; yalnız onaylı öneri yolu (proposals/candidate.py) True verir."""
     from histoai.aggregate.export import find_analysis_runs
 
     split = load_split(root)
@@ -164,7 +166,7 @@ def gate_project(root: Path, candidate: Path, current: Path, manual: Path | None
     # yeni hayvanlar TEST_FRACTION payıyla teste düşer: ölçülecek hayvan = gereken test hayvanı / pay
     more_animals = None if more is None else math.ceil(more / split["test_fraction"])
 
-    if decision == "geçti":
+    if decision == "geçti" and record:
         sections = sorted(map(list, set(zip(both["animal_id"], both["section_id"], strict=True))))
         if all(s["sections"] != sections for s in sets):
             sets_path.write_text(json.dumps({"sets": [*sets, {"created": datetime.now(UTC).isoformat(),

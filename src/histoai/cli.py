@@ -715,22 +715,33 @@ def eval_compare(
 ) -> None:
     """Program vs manual per measurement: bias, 95% limits of agreement (Bland-Altman), Lin CCC, percent
     error, n. Full per-section tables go to 05_manual/compare_sections.csv and compare_metrics.csv."""
-    from histoai.agent import AgentError, run_json
+    from histoai.agent import AgentError, ExitCode, run_json
     from histoai.eval.project import compare_project
 
-    if json_out:
-        run_json("eval compare", lambda: compare_project(path, manual, column_map))
-    try:
+    def run():  # noqa: ANN202
         out = compare_project(path, manual, column_map)
+        return out, None, ExitCode.OK if out["status"] == "ok" else ExitCode.GATE_FAILED
+
+    if json_out:
+        run_json("eval compare", run)
+    try:
+        out, _, code = run()
     except AgentError as e:
         typer.echo(f"{e.message} {e.suggestion}", err=True)
         raise typer.Exit(int(e.exit_code)) from e
+    if out["scope"] == "tune":
+        typer.echo("tuning animals only (test animals are left out)")
     for r in out["measurements"]:
+        if "percent_error" not in r:
+            typer.echo(f"{r['measurement']}: veri yetmiyor ({r['n_sections']} of {r['n_sections_eligible']} measured "
+                       f"sections in the runs, {r['n_animals']} animals; needs all, >= {out['min_animals']} animals)")
+            continue
         f = {k: "n/a" if v is None else f"{v:.4g}" for k, v in r.items() if isinstance(v, float | None)}
         typer.echo(f"{r['measurement']}: n={r['n_sections']} sections / {r['n_animals']} animals  bias={f['bias']}  "
                    f"LoA=[{f['loa_low']}, {f['loa_high']}]  CCC={f['ccc']}  r={f['pearson_r']}  "
                    f"error={f['percent_error']}%  ({r['direction']})")
     typer.echo(f"{out['manual_rows_unused']} manual rows unmatched; tables: {', '.join(map(str, out['tables']))}")
+    raise typer.Exit(int(code))
 
 
 @eval_app.command("split")
@@ -771,6 +782,9 @@ def eval_gate(
     from histoai.eval.gate import gate_exit_code, gate_project
 
     def run() -> tuple:
+        from histoai.eval.project import analysis_dir
+
+        analysis_dir(path, candidate, current)  # sahte koşu: yalnız 01_analysis altındaki koşular
         out = gate_project(path, candidate, current, manual, column_map)
         return out, None, gate_exit_code(out)
 
@@ -781,16 +795,11 @@ def eval_gate(
     except AgentError as e:
         typer.echo(f"{e.message} {e.suggestion}", err=True)
         raise typer.Exit(int(e.exit_code)) from e
+    # serbest kapı ajana açık: hata ve güven aralığı yazılmaz (ayrıntı UI'daki eval raporunda)
     typer.echo(f"gate: {out['decision']} ({', '.join(out['reasons'])}); {out['n_test_animals']} test animals, "
-               f"{out['ci_level']:.1%} CI, {out['n_sections_missing']} candidate sections missing")
+               f"{out['n_sections_missing']} candidate sections missing")
     for r in out["measurements"]:
-        if r["change"] == "too_few_animals":
-            typer.echo(f"  {r['measurement']}: too few animals ({r['n_animals']} < {out['min_animals']})")
-            continue
-        bar = "" if r["threshold"] is None else f", replicate bar {r['threshold']:.3g}%"
-        typer.echo(f"  {r['measurement']}: {r['change']}  error {r['current_error']:.3g}% -> "
-                   f"{r['candidate_error']:.3g}%  diff CI [{r['ci_low']:.3g}, {r['ci_high']:.3g}]  "
-                   f"({r['direction']}{bar})")
+        typer.echo(f"  {r['measurement']}: {r['n_animals']} animals, {r['n_sections']} sections")
     old = out["old_sets"]
     typer.echo(f"old approved sets: {old['n_sets']} ({old['n_checked']} checked, {old['n_worse']} worse)")
     if out["more_animals"] is not None:
@@ -835,16 +844,27 @@ def eval_points(
     """Capillary point evaluation: the researcher's marked points (05_manual/capillary_points.csv: hayvan,
     kesit, x_um, y_um) vs the program's counted capillaries, one-to-one within a distance. Reports TP/FP/FN,
     F1 and count error; per-section table goes to 05_manual/points_sections.csv."""
-    from histoai.agent import AgentError, run_json
+    from histoai.agent import AgentError, ExitCode, run_json
     from histoai.eval.points import points_project
 
-    if json_out:
-        run_json("eval points", lambda: points_project(path, tolerance_um))
-    try:
+    def run():  # noqa: ANN202
         out = points_project(path, tolerance_um)
+        return out, None, ExitCode.OK if out["status"] == "ok" else ExitCode.GATE_FAILED
+
+    if json_out:
+        run_json("eval points", run)
+    try:
+        out, _, code = run()
     except AgentError as e:
         typer.echo(f"{e.message} {e.suggestion}", err=True)
         raise typer.Exit(int(e.exit_code)) from e
+    if out["scope"] == "tune":
+        typer.echo("tuning animals only (test animals are left out)")
+    if out["status"] != "ok":
+        typer.echo(f"points: veri yetmiyor ({out['n_sections_missing']} marked sections not in the runs, "
+                   f"{out['n_animals']} animals; needs none missing, >= {out['min_animals']} animals); "
+                   f"table: {out['tables'][0]}")
+        raise typer.Exit(int(code))
     f1 = "n/a" if out["f1"] is None else f"{out['f1']:.3f}"
     typer.echo(f"points: {out['n_sections']} sections / {out['n_animals']} animals  TP={out['tp']} FP={out['fp']} "
                f"FN={out['fn']}  F1={f1}  count error={out['count_error_percent']:.3g}% ({out['direction']})  "

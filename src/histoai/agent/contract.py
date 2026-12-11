@@ -45,6 +45,13 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
     "manual_not_found": (ExitCode.NOT_FOUND, "No manual measurement table (or the given column map) found.",
                          "Run `histoai eval template` and ask the researcher to fill "
                          "05_manual/manual_measurements.csv, or pass --manual / --map."),
+    "run_outside_analysis": (ExitCode.BAD_ARGS, "Analysis runs must be inside the project's 01_analysis/ folder.",
+                             "Pass run folders under 01_analysis/, or ask the researcher to run the analysis "
+                             "from the UI."),
+    "manual_outside_project": (ExitCode.BAD_ARGS, "The manual table and the column map must be inside the "
+                               "project's 05_manual/ folder.",
+                               "Leave out --manual / --map to use 05_manual/, or ask the researcher to put the "
+                               "files into 05_manual/."),
     "manual_bad_format": (ExitCode.BAD_ARGS, "The manual measurement table or its column map could not be read "
                           "(missing columns, unreadable map or non-numeric values).",
                           "Ask the researcher to map their column headers in 05_manual/columns.yaml "
@@ -76,8 +83,8 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
                          "changed outside histoai or its signature key is missing.",
                          "Ask the researcher to restore the file or remove it to return to the plugin defaults."),
     "candidate_run_failed": (ExitCode.UNEXPECTED, "The candidate or current analysis run failed.",
-                             "Ask the researcher to check the run logs under .histoai/candidates/ and the sample "
-                             "sheet (sample_sheet.csv in the project folder)."),
+                             "Ask the researcher to check the run logs under .histoai/candidates/ in the UI; "
+                             "do not open the run logs or the sample sheet yourself."),
     "points_not_found": (ExitCode.NOT_FOUND, "No capillary point table in this project.",
                          "Ask the researcher to mark capillary points into 05_manual/capillary_points.csv "
                          "(columns hayvan, kesit, x_um, y_um)."),

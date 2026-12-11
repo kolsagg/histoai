@@ -19,7 +19,8 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
 from histoai.agent.contract import AgentError
-from histoai.eval.project import _project
+from histoai.eval.project import _project, analysis_dir
+from histoai.eval.tables import PROGRAM_COLUMNS
 
 POINTS_NAME = "capillary_points.csv"
 POINTS_OUT = "points_sections.csv"
@@ -65,31 +66,41 @@ def _program_points(runs: list[Path]) -> dict[tuple[str, str], np.ndarray]:
     out: dict[tuple[str, str], np.ndarray] = {}
     for d in sorted(runs, key=lambda d: (d / "sections.csv").stat().st_mtime):
         sec = pd.read_csv(d / "sections.csv", dtype={"animal_id": str, "section_id": str})
-        for key in zip(sec["animal_id"], sec["section_id"], strict=True):
-            out[key] = np.empty((0, 2))  # kapiller tablosu boşsa dosyada satır olmaz
+        # kapiller ölçümü olmayan satır yer tutucudur, eşleşmiş sayılmaz; kapiller tablosu boşsa dosyada satır olmaz
+        real = sec[sec.get(PROGRAM_COLUMNS["capillary_density"], pd.Series(index=sec.index)).notna()]
+        for key in zip(real["animal_id"], real["section_id"], strict=True):
+            out[key] = np.empty((0, 2))
         for f in d.glob("*/*/capillaries.csv"):
             t = pd.read_csv(f, dtype={"animal_id": str, "section_id": str})
             if t.empty or "counted" not in t:
                 continue
             t = t[t["counted"].astype(bool)]
             for key, g in t.groupby(["animal_id", "section_id"]):
-                out[key] = g[["centroid_x_um", "centroid_y_um"]].to_numpy(float)
+                if key in out:
+                    out[key] = g[["centroid_x_um", "centroid_y_um"]].to_numpy(float)
     return out
 
 
 def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, Any]:
     """Nokta tablosunu programla karşılaştırır, kesit tablosunu ``05_manual``e yazar. Dönen sözlüğün
-    ajana giden alanları yalnız toplamlardır."""
+    ajana giden alanları yalnız toplamlardır. Ayrım varsa yalnız ayarlama hayvanları (``scope``); ``MIN_ANIMALS``
+    altında sayılar verilmez (``status`` "veri yetmiyor")."""
     from histoai.aggregate.export import find_analysis_runs
+    from histoai.eval.gate import MIN_ANIMALS
+    from histoai.eval.split import SPLIT_NAME
+    from histoai.eval.suggest import _excluded_animals
 
-    runs = find_analysis_runs(Path(root))
+    runs = find_analysis_runs(analysis_dir(root))
     if not runs:
         raise AgentError("not_found")
     _, manual_dir = _project(root)
     path = manual_dir / POINTS_NAME
     if not path.is_file():
         raise AgentError("points_not_found")
-    points, program = load_points(path), _program_points(runs)
+    # yalnız en son tek koşu: koşulardan kesit kesit karışım, eksik kesitli iki çağrıyı tam gösterebilir (B1)
+    points, program = load_points(path), _program_points([max(runs, key=lambda d: (d / "sections.csv").stat().st_mtime)])
+    # test hayvanları ayar aramasına hiç girmez (yerel tabloya da)
+    points = points[~points["animal_id"].isin(_excluded_animals(manual_dir, set(points["animal_id"])))]
     rows, missing = [], 0
     for (animal, section), g in points.groupby(["animal_id", "section_id"]):
         if (animal, section) not in program:
@@ -103,9 +114,15 @@ def points_project(root: Path, tolerance_um: float = TOLERANCE_UM) -> dict[str, 
     df.to_csv(manual_dir / POINTS_OUT, index=False)
     tp, fp, fn = (int(df[c].sum()) for c in ("tp", "fp", "fn"))
     bias = int(df["n_program"].sum() - df["n_manual"].sum())
-    return {"n_sections": len(df), "n_animals": int(df["animal_id"].nunique()), "n_sections_missing": missing,
-            "tp": tp, "fp": fp, "fn": fn, "tolerance_um": float(tolerance_um),
+    n_animals = int(df["animal_id"].nunique())
+    base = {"n_sections": len(df), "n_animals": n_animals, "n_sections_missing": missing,
+            "tolerance_um": float(tolerance_um), "scope": "tune" if (manual_dir / SPLIT_NAME).is_file() else "all",
+            "min_animals": MIN_ANIMALS, "tables": [manual_dir / POINTS_OUT]}
+    # tek kesitte TP+FP o kesitin program sayımıdır; eksik kesitli iki çağrının farkı da öyle: sayılar yalnız
+    # işaretli kesitlerin hepsi koşuda varken ve en az MIN_ANIMALS hayvanda ajana gider (B1)
+    if missing or n_animals < MIN_ANIMALS:
+        return {**base, "status": "veri yetmiyor"}
+    return {**base, "status": "ok", "tp": tp, "fp": fp, "fn": fn,
             "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,  # tüm kesitlerin toplamı (mikro)
             "count_error_percent": float(df["count_error_percent"].abs().mean()),  # kesit başına |hata| ortalaması
-            "direction": "over" if bias > 0 else "under" if bias < 0 else "none",
-            "tables": [manual_dir / POINTS_OUT]}
+            "direction": "over" if bias > 0 else "under" if bias < 0 else "none"}
