@@ -11,8 +11,9 @@ IMAGE_EXTENSIONS = ("lif", "czi", "tif", "tiff", "ome.tif", "png", "jpg", "jpeg"
 
 
 def deny_rules(folders: Iterable[str]) -> list[str]:
-    rules = [f"Read(//**/*.{e})" for e in IMAGE_EXTENSIONS]
-    rules += ["Read(//**/*.zarr)", "Read(//**/*.zarr/**)"]
+    # büyük/küçük harf eşleşmesi doğrulanmadı: her uzantı iki yazımıyla ayrı kural (karışık .Tif kapsanmaz)
+    rules = [f"Read(//**/*.{c})" for e in IMAGE_EXTENSIONS for c in (e, e.upper())]
+    rules += [f"Read(//**/*.{z})" for e in ("zarr", "ZARR") for z in (e, f"{e}/**")]
     # "/klasor/**" ayar dosyasinin bulundugu proje kokune gore cozulur
     rules += [f"Read(/{f}/**)" for f in folders]
     # elle ölçüm klasörü araştırmacının, program çıktısı yalnız gerçek analyze koşusundan: ajan ikisine de dosya

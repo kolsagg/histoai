@@ -106,6 +106,10 @@ def test_project_gets_deny_rules(tmp_path: Path) -> None:
     # model kaydı: model.json eğitim hayvanlarını ve veri yolunu tutar, best.json varsayılan modeli seçer (D1)
     assert "Read(/03_models/**)" in deny and "Edit(/03_models/**)" in deny
     assert any(r.endswith(".lif)") for r in deny) and any(r.endswith(".ome.tif)") for r in deny)
+    # büyük harfli uzantılar ve zarr dizin deposu ayrı kural olarak kapalı (.TIF, .CZI, .LIF, .ZARR)
+    for rule in ("Read(//**/*.TIF)", "Read(//**/*.CZI)", "Read(//**/*.LIF)", "Read(//**/*.OME.TIF)",
+                 "Read(//**/*.zarr/**)", "Read(//**/*.ZARR)", "Read(//**/*.ZARR/**)"):
+        assert rule in deny, rule
 
 
 def test_existing_settings_kept_and_no_duplicates(tmp_path: Path) -> None:
