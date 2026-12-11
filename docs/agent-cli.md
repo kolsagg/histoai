@@ -87,7 +87,7 @@ Ayar önerisi yazar: `<proje>/.histoai/proposals/<id>.json` (id, created, stain,
 
 `summary.proposals[]`: `proposal_id`, `status` (`bekliyor` / `onaylandı` / `reddedildi` / `kapıdan geçti` / `kapıda kaldı`), `stain`, `changed_keys`, `n_changes`; `summary.counts`: durum başına sayı. Gerekçe ve ayar değerleri gitmez. Proje klasörü yoksa `project_not_found` (3).
 
-CLI'da onay komutu ve gizli bayrak yoktur; `onaylandı`/`reddedildi` durumunu yalnız UI sayfası (`ui/app.py` "Agent proposals", `proposals.decide`) verir ve kararı koşu kimliği ile o andaki ayar görüntüsüyle kaydeder. Analiz öneri dosyalarını okumaz; onaylı önerinin aday koşusu #10'un işidir.
+CLI'da onay komutu ve gizli bayrak yoktur; `onaylandı`/`reddedildi` durumunu yalnız UI sayfası (`ui/app.py` "Agent proposals", `proposals.decide`) verir ve kararı koşu kimliği ile o andaki ayar görüntüsüyle kaydeder ve proje dışındaki anahtarla (`~/.histoai/approval.key`, `HISTOAI_APPROVAL_KEY` ile değişir) imzalar. Analiz öneri dosyalarını okumaz; yalnız kapıdan geçmiş ayarları (`.histoai/defaults.json`) okur. Öneri farkındaki `old` projedeki şu anki varsayılandır (eklenti varsayılanı + proje varsayılanı).
 
 ### `histoai roi-accuracy [PROJE] --json`
 
@@ -135,3 +135,17 @@ Karar (`decision`) ve gerekçe (`reasons`):
 `summary` (ajana yalnız bunlar gider): `decision`, `reasons`, `measurements[]` (`measurement`, `n_animals`, `n_sections`, `current_error`, `candidate_error` (hayvanlar üzerinden ortalama çıta üstü yüzde hata; 6'dan az hayvanda yazılmaz), `ci_low`, `ci_high` (yüzde puan), `change`, `direction` (aday `over` / `under` ölçüyor), `threshold`, `more_test_animals`), `n_test_animals`, `n_unassigned_animals` (elle ölçülmüş ama ayrıma eklenmemiş hayvan: `eval split` çalıştırılmalı), `n_sections_missing`, `old_sets`, `more_animals`, `more_sections`, `ci_level`, `n_bootstrap`, `min_animals`. Hayvan ya da kesit kimliği ve hayvan/kesit bazında değer gitmez.
 
 Hatalar: ayrım yoksa `split_not_found` (3), aday ya da mevcut klasörde koşu yoksa `not_found` (3), elle ölçüm hataları `eval compare` ile aynı, hiçbir test kesiti eşleşmiyorsa `eval_no_match` (3).
+
+### `histoai proposal-run ID [--path PROJE] --json`
+
+UI'da onaylanmış öneriyi aday olarak koşturur ve eval kapısına sokar. Ajan çalıştırabilir; onay veremez.
+
+1. Öneri `onaylandı` olmalı ve daha önce kapıya girmemiş olmalı; değilse `proposal_not_approved` (5). Onay imzası tutmazsa (dosya elle değişmiş, sahte onay) `approval_invalid` (5); hiçbir koşu başlamaz.
+2. Dondurulmuş test hayvanlarında (`05_manual/split.json` `test`; yoksa `split_not_found` (3)) iki `histoai analyze`: mevcut (proje varsayılanları) ve aday (varsayılan + öneri farkı), `.histoai/candidates/<id>/{current,candidate}` altına. Ekran çıktısı aynı klasörde `current.log` / `candidate.log`; izin dosyası klasörü ajana kapatır. Koşu başarısızsa `candidate_run_failed` (1).
+3. `eval gate` kuralı. `geçti`: fark proje varsayılanı olur (`.histoai/defaults.json` `stains`), öneri `kapıdan geçti`, çıkış 0. `kaldı` / `veri yetmiyor`: varsayılan aynen kalır, öneri `kapıda kaldı`, çıkış 4. Kapıya girmiş öneri yeniden koşturulmaz: yeni öneri yazılır.
+
+Her karar (geçse de kalsa da) `.histoai/defaults.json` `log` kaydına yazılır: `proposal_id`, `stain`, `at`, `decision`, `applied`, `changes` (`old`/`new`), `approved_by`, `approved_at`, `reasons`, `measurements`, `n_test_animals`. Dosya imzalıdır: elle değişirse `histoai analyze` ve `proposal-run` `defaults_invalid` (2) ile durur; dosyayı silmek eklenti varsayılanlarına döner.
+
+`summary`: `proposal_id`, `status`, `decision`, `reasons`, `measurements[]` (`eval gate` ile aynı alanlar), `n_test_animals`. Ayar değerleri, hayvan/kesit kimliği ve kesit bazında değer gitmez. Bilinmeyen kimlik `proposal_not_found` (3).
+
+`HISTOAI_APPROVAL_KEY` anahtarı başka klasöre taşırsa izin dosyası o klasörü de kapatır (proje açıldığı anda tanımlı olmalı). Neyi engellemez: imza anahtarı ve `.histoai/` aynı kullanıcının dosyalarıdır. İzin dosyası ajanın Read/Edit araçlarını kapatır; kabuk ya da Python çalıştıran bir ajan anahtarı okuyup onay uydurabilir, dosyaları silebilir. Bunu ancak ajanı ayrı bir OS kullanıcısında ya da kum havuzunda (sandbox) çalıştırmak engeller.
