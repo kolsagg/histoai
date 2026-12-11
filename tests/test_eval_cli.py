@@ -117,3 +117,17 @@ def test_compare_json_errors(project: dict, study: Path, case: str, code: str, e
     env = assert_agent_safe(res.stdout, study, run_dirs=[], extra_paths=[root, project["map"]], stderr=res.stderr)
     assert res.exit_code == exit_code and env["error"]["code"] == code and env["summary"] is None
     assert res.stderr == ""
+
+
+@pytest.mark.parametrize("option", ["--manual", "--map"])
+def test_manual_or_map_outside_the_project_is_refused(project: dict, tmp_path_factory: pytest.TempPathFactory,
+                                                      option: str) -> None:
+    # ajanın kendi yazdığı tablo (proje dışında) programın kesit değerini geri vermesin (P3)
+    root, outside = project["root"], tmp_path_factory.mktemp("disarisi")
+    src = root / "05_manual" / "manual_measurements.csv" if option == "--manual" else project["map"]
+    (outside / src.name).write_bytes(src.read_bytes())
+    argv = ["--map", str(project["map"])] if option == "--manual" else []
+    for cmd in ("compare", "split"):
+        res = runner.invoke(app, ["eval", cmd, str(root), *argv, option, str(outside / src.name), "--json"])
+        env = json.loads(res.stdout)
+        assert res.exit_code == 2 and env["error"]["code"] == "manual_outside_project", res.stdout

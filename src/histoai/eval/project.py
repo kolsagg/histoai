@@ -61,9 +61,12 @@ def _finite(v: Any) -> Any:
 
 def read_manual(root: Path, manual: Path | None = None, column_map: Path | None = None) -> pd.DataFrame:
     """Elle ölçüm tablosu (varsayılan: ``05_manual`` içindeki dosyalar), sabit metinli ajan hatalarıyla."""
-    _, manual_dir = _project(root)
+    paths, manual_dir = _project(root)
     manual = Path(manual) if manual else manual_dir / MANUAL_NAME
     column_map = Path(column_map) if column_map else manual_dir / MAP_NAME
+    # ajanın proje dışına yazdığı uydurma tablo, toplamdan programın kesit değerini geri çıkarmasın (P3)
+    if not all(p.resolve().is_relative_to(paths.root) for p in (manual, column_map)):
+        raise AgentError("manual_outside_project")
     if not manual.is_file() or (column_map != manual_dir / MAP_NAME and not column_map.is_file()):
         raise AgentError("manual_not_found")
     try:
