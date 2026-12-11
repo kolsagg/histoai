@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
+import pytest
 from typer.testing import CliRunner
 
 from histoai.aggregate.export import export_results, find_analysis_runs
@@ -116,3 +117,15 @@ def test_existing_settings_kept_and_no_duplicates(tmp_path: Path) -> None:
     assert first["permissions"]["deny"][0] == "Read(secret)" and len(first["permissions"]["deny"]) > 1
     core.project_paths(root)
     assert json.loads((root / ".claude" / "settings.json").read_text()) == first
+
+
+def test_moved_approval_key_folder_is_denied_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # anahtar ortam değişkeniyle başka klasöre taşınırsa izin dosyası o klasörü de kapatır
+    key = tmp_path / "keys" / "approval.key"
+    monkeypatch.setenv("HISTOAI_APPROVAL_KEY", str(key))
+    deny = _deny(core.project_paths(tmp_path / "p").root)
+    posix = key.parent.resolve().as_posix()
+    if posix[1:2] == ":":  # Windows: C:/x -> /c/x (Claude Code izin yolu biçimi)
+        posix = f"/{posix[0].lower()}{posix[2:]}"
+    for tool in ("Read", "Edit"):
+        assert f"{tool}(/{posix}/**)" in deny

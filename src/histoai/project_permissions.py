@@ -20,7 +20,18 @@ def deny_rules(folders: Iterable[str]) -> list[str]:
     # kesit bazında sonuç tutar. shortcut: kabuk/Python çalıştıran ajanı durdurmaz, gerekirse ayrı OS kullanıcısı
     rules += ["Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(/.histoai/candidates/**)",
               "Read(~/.histoai/**)", "Edit(~/.histoai/**)"]
+    from histoai.proposals.approval import key_path
+
+    key_dir = key_path().parent.resolve()
+    if key_dir != Path("~/.histoai").expanduser().resolve():  # HISTOAI_APPROVAL_KEY anahtarı taşıdıysa
+        rules += [f"{t}(/{_rule_path(key_dir)}/**)" for t in ("Read", "Edit")]
     return rules
+
+
+def _rule_path(p: Path) -> str:
+    """Mutlak yol, Claude Code izin biçiminde: Windows ``C:/x`` -> ``/c/x``."""
+    s = p.as_posix()
+    return f"/{s[0].lower()}{s[2:]}" if s[1:2] == ":" else s
 
 
 def write_deny_rules(root: Path, folders: Iterable[str]) -> None:
