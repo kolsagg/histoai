@@ -100,54 +100,69 @@ def analyze_sheet(
         progress = LiveProgress(out_dir, every=live_every)
 
     rows: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []  # hatali kesitler: animal_id, section_id, error
+    first_exc: Exception | None = None
     for i_sec, s in enumerate(samples):
         t0 = time.perf_counter()
-        meta = sample_meta(s)
-        sec_dir = out_dir / _safe(s.animal_id) / f"{s.organ}_{plugin.key}_{_safe(s.section_id)}"
-        with open_image(s.file, reader=reader, channel_mapper=channel_mapper,
-                        channel_order=s.channel_order, pixel_size_override_um=s.pixel_size_um) as r:
-            info = r.get_series(s.series_selector)
-            image = r.get_dask(s.series_selector)
-            plugin.live = None
-            if progress is not None:
-                try:
-                    progress.start_section(image, info, section=f"{s.animal_id}/{s.section_id}",
-                                           sections_done=i_sec, sections_total=len(samples))
-                    plugin.live = progress
-                except Exception as e:  # noqa: BLE001  (a preview must never stop an analysis)
-                    log.warning("live preview disabled for %s/%s: %s", s.animal_id, s.section_id, e)
-            try:
-                result = plugin.analyze(image, info, s, sec_dir)
-            except Exception as e:
-                if plugin.live is not None:
-                    progress.fail(f"{s.animal_id}/{s.section_id}: {e}")  # type: ignore[union-attr]
-                raise
-            finally:
+        try:
+            meta = sample_meta(s)
+            sec_dir = out_dir / _safe(s.animal_id) / f"{s.organ}_{plugin.key}_{_safe(s.section_id)}"
+            with open_image(s.file, reader=reader, channel_mapper=channel_mapper,
+                            channel_order=s.channel_order, pixel_size_override_um=s.pixel_size_um) as r:
+                info = r.get_series(s.series_selector)
+                image = r.get_dask(s.series_selector)
                 plugin.live = None
-            notes = [*r.notes, *result.notes]
-            rec.add_input(s.file)
-        for name, df in result.tables.items():
-            df = df.assign(**{k: meta[k] for k in META_COLS})
-            df = df[[*META_COLS, *(c for c in df.columns if c not in META_COLS)]]
-            rec.outputs += [str(p) for p in write_table(df, sec_dir / name)]
-        summary = {**meta, "series_name": info.name, "adapter": info.adapter,
-                   **result.section_summary, "runtime_s": round(time.perf_counter() - t0, 2),
-                   "notes": " | ".join(notes)}
-        (sec_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
-        rec.outputs += [str(p) for p in result.qc_images] + [str(sec_dir / "summary.json")]
-        rec.notes += [f"{s.animal_id}/{s.section_id}: {n}" for n in notes]
-        rows.append(summary)
-        if progress is not None:
-            qc = [q for q in result.qc_images if Path(q).name == "qc_overview.png"] or result.qc_images[:1]
-            progress.finish_section(qc[0] if qc else None, {"runtime_s": summary["runtime_s"]})
-        if on_section:
-            on_section(s, summary)
+                if progress is not None:
+                    try:
+                        progress.start_section(image, info, section=f"{s.animal_id}/{s.section_id}",
+                                               sections_done=i_sec, sections_total=len(samples))
+                        plugin.live = progress
+                    except Exception as e:  # noqa: BLE001  (a preview must never stop an analysis)
+                        log.warning("live preview disabled for %s/%s: %s", s.animal_id, s.section_id, e)
+                try:
+                    result = plugin.analyze(image, info, s, sec_dir)
+                except Exception as e:
+                    if plugin.live is not None:
+                        progress.fail(f"{s.animal_id}/{s.section_id}: {e}")  # type: ignore[union-attr]
+                    raise
+                finally:
+                    plugin.live = None
+                notes = [*r.notes, *result.notes]
+                rec.add_input(s.file)
+            for name, df in result.tables.items():
+                df = df.assign(**{k: meta[k] for k in META_COLS})
+                df = df[[*META_COLS, *(c for c in df.columns if c not in META_COLS)]]
+                rec.outputs += [str(p) for p in write_table(df, sec_dir / name)]
+            summary = {**meta, "series_name": info.name, "adapter": info.adapter,
+                       **result.section_summary, "runtime_s": round(time.perf_counter() - t0, 2),
+                       "notes": " | ".join(notes)}
+            (sec_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
+            rec.outputs += [str(p) for p in result.qc_images] + [str(sec_dir / "summary.json")]
+            rec.notes += [f"{s.animal_id}/{s.section_id}: {n}" for n in notes]
+            rows.append(summary)
+            if progress is not None:
+                qc = [q for q in result.qc_images if Path(q).name == "qc_overview.png"] or result.qc_images[:1]
+                progress.finish_section(qc[0] if qc else None, {"runtime_s": summary["runtime_s"]})
+        except Exception as e:  # noqa: BLE001  (tek kesit hatasi butun koşuyu yikmasin, F6)
+            first_exc = first_exc or e
+            log.warning("kesit atlandi %s/%s: %s", s.animal_id, s.section_id, e)
+            failed.append({"animal_id": s.animal_id, "section_id": s.section_id,
+                           "error": f"{type(e).__name__}: {e}"})
+        else:
+            if on_section:
+                on_section(s, rows[-1])
 
     sections = pd.DataFrame(rows)
     rec.outputs += [str(p) for p in write_table(sections, out_dir / "sections")]
     animals_df = aggregate_animals(sections, plugin_cls.ratio_metrics)
     rec.outputs += [str(p) for p in write_table(animals_df, out_dir / "animals")]
+    if failed:
+        rec.parameters["failed_sections"] = failed
+        rec.outputs += [str(p) for p in write_table(pd.DataFrame(failed), out_dir / "failed_sections")]
     rec.write(out_dir / "_runs")
     if progress is not None:
         progress.finish_run()
+    sections.attrs["failed_sections"] = failed
+    if failed and not rows:
+        raise first_exc  # type: ignore[misc]  # hicbir kesit basarili olmadi: ilk hatayi oldugu gibi ver
     return sections
