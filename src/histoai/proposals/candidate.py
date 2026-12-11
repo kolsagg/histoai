@@ -3,7 +3,9 @@
 Akış (``histoai proposal-run``): öneri ``onaylandı`` ve UI imzası geçerli olmalı, daha önce koşturulmamış
 olmalı -> dondurulmuş test hayvanlarında iki analiz: mevcut (proje varsayılanları) ve aday (varsayılanlar +
 öneri farkı) -> ``eval.gate.gate_project`` -> ``geçti``: fark proje varsayılanına yazılır, öneri
-``kapıdan geçti``; ``kaldı`` / ``veri yetmiyor``: varsayılan aynen kalır, öneri ``kapıda kaldı``.
+``kapıdan geçti`` (fark bir kayıtlı model ise kayıttaki ``best`` ona ilerler); ``kaldı``: varsayılan aynen
+kalır, öneri ``kapıda kaldı``; ``veri yetmiyor``: varsayılan aynen kalır, öneri ``onaylandı`` kalır (son kapı
+sonucu ``last_gate``), araştırmacı hayvan ekleyince yeniden koşturulabilir.
 Her karar varsayılan dosyasının imzalı kaydına (defaults.py ``log``) öneri kimliği ve toplam puanlarla yazılır.
 
 Koşu çıktıları ``.histoai/candidates/<id>/`` altındadır (kesit bazında sonuç: izin dosyası okumayı kapatır).
@@ -70,6 +72,17 @@ def run_analysis(project: Path, stain: str, out: Path, params: dict[str, Any] | 
     return out
 
 
+def _advance_models(project: Path, changes: dict[str, dict[str, Any]]) -> None:
+    """Kapıdan geçen farktaki kayıtlı model sürümünü ``best`` yapar (yalnız bu yol ilerletir)."""
+    from histoai.hitl.registry import ModelRegistry, default_models_dir, is_registry_ref
+
+    # analiz alt süreci cwd=project ile koşar: göreli model klasörü projeye göre
+    reg = ModelRegistry(project / default_models_dir())
+    for change in changes.values():
+        if isinstance(change["new"], str) and is_registry_ref(change["new"]):
+            reg.advance_best(change["new"], "geçti")
+
+
 def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitCode]:
     """Onaylı öneriyi aday olarak koşturur ve kapıya sokar. Dönen özet yalnız karar ve toplam puanlar."""
     from histoai.eval.gate import gate_exit_code, gate_project
@@ -83,7 +96,9 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
     if not ID_RE.fullmatch(proposal_id) or prop is None:
         raise AgentError("proposal_not_found")
     body = load_defaults(project)
-    if prop["status"] != APPROVED or any(e.get("proposal_id") == proposal_id for e in body["log"]):
+    # veri yetmiyor bir karar değil: yalnız geçti/kaldı kaydı yeniden koşturmayı (gürültüde şans aramayı) kapatır
+    if prop["status"] != APPROVED or any(e.get("proposal_id") == proposal_id and e.get("decision") != "veri yetmiyor"
+                                         for e in body["log"]):
         raise AgentError("proposal_not_approved")
     if not approval_verified(prop):
         raise AgentError("approval_invalid")
@@ -109,8 +124,11 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
     if passed:
         stains = {**stains, stain: merge(stains.get(stain, {}), _nested(changes))}
     save_defaults(project, {"stains": stains, "log": [*body["log"], entry]})
-    status = GATE_PASSED if passed else GATE_FAILED
-    _write(project, {**prop, "status": status})
+    status = GATE_PASSED if passed else APPROVED if gate["decision"] == "veri yetmiyor" else GATE_FAILED
+    _write(project, {**prop, "status": status,
+                     "last_gate": {k: entry[k] for k in ("decision", "at")} | {"reasons": entry["reasons"]}})
+    if passed:
+        _advance_models(project, changes)
     summary = {"proposal_id": proposal_id, "status": status,
                **{k: view.get(k) for k in ("decision", "reasons", "measurements", "n_test_animals")}}
     return summary, gate_exit_code(gate)

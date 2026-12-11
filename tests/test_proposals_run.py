@@ -84,20 +84,52 @@ def test_passing_proposal_becomes_the_default_and_is_logged(tmp_path: Path, monk
     assert (tmp_path / "05_manual" / "gate_sets.json").is_file()  # geçen set eski onaylı setlere eklenir
 
 
-@pytest.mark.parametrize(("errs", "n", "decision"), [(WORSE, 12, "kaldı"), (BETTER, 6, "veri yetmiyor")])
+@pytest.mark.parametrize(("errs", "n", "decision", "status"), [(WORSE, 12, "kaldı", "kapıda kaldı"),
+                                                               (BETTER, 6, "veri yetmiyor", "onaylandı")])
 def test_gate_failure_keeps_the_old_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errs: dict, n: int,
-                                            decision: str) -> None:
+                                            decision: str, status: str) -> None:
     sheet, _ = _project(tmp_path, monkeypatch, errs, n=n)
     pid = _approved(tmp_path)
     res = _run(tmp_path, pid)
     env = assert_agent_safe(res.stdout, sheet, extra_paths=[tmp_path], stderr=res.stderr)
     assert res.exit_code == 4 and env["ok"] is True
-    assert env["summary"]["decision"] == decision and env["summary"]["status"] == "kapıda kaldı"
-    assert _status(tmp_path, pid) == "kapıda kaldı"
+    assert env["summary"]["decision"] == decision and env["summary"]["status"] == status
+    assert _status(tmp_path, pid) == status
     d = load_defaults(tmp_path)
     assert d["stains"] == {}  # eski ayar aynen kalır
     (entry,) = d["log"]
     assert entry["proposal_id"] == pid and entry["decision"] == decision and entry["applied"] is False
+
+
+def test_not_enough_data_keeps_the_proposal_runnable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # veri yetmiyor bir ret değil: araştırmacı hayvan ekleyince aynı onaylı öneri yeniden koşturulur (P8)
+    _, calls = _project(tmp_path, monkeypatch, BETTER, n=6)
+    pid = _approved(tmp_path)
+    assert _run(tmp_path, pid).exit_code == 4
+    last = next(p for p in list_proposals(tmp_path) if p["id"] == pid)["last_gate"]
+    assert last["decision"] == "veri yetmiyor" and last["reasons"] == ["too_few_animals"]
+    calls.clear()
+    res = _run(tmp_path, pid)
+    assert res.exit_code == 4 and json.loads(res.stdout)["summary"]["status"] == "onaylandı" and len(calls) == 2
+    assert [e["decision"] for e in load_defaults(tmp_path)["log"]] == ["veri yetmiyor", "veri yetmiyor"]
+
+
+@pytest.mark.parametrize(("errs", "best"), [(BETTER, "v002"), (WORSE, None)])
+def test_passing_model_proposal_advances_best_and_failing_does_not(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                   errs: dict, best: str | None) -> None:
+    # kayıttaki "best" yalnız onaylı önerinin kapıdan geçmesiyle ilerler (F2)
+    from histoai.hitl.registry import ModelRegistry
+
+    monkeypatch.setenv("HISTOAI_MODELS_DIR", str(tmp_path / "modeller"))
+    reg = ModelRegistry(tmp_path / "modeller")
+    for i in range(2):
+        (tmp_path / f"w{i}.bin").write_bytes(bytes([i]))
+        reg.register("wga_ib4", "heart", tmp_path / f"w{i}.bin", {}, move=False)
+    _project(tmp_path, monkeypatch, errs)
+    p = create_proposal(tmp_path, "wga_ib4", {"segmentation.cellpose_model": "wga_ib4/heart/v002"}, "yeni model", "")
+    decide(tmp_path, p["id"], True, run_id=None, shown=shown_hash(p))
+    _run(tmp_path, p["id"])
+    assert getattr(reg.best("wga_ib4", "heart"), "version", None) == best
 
 
 def _file(root: Path, pid: str) -> Path:
