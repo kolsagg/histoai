@@ -77,6 +77,10 @@ _Avoid_: train/test bölmesi (kesit bazında), rastgele ayrım (her çağrıda d
 Bir değişikliğin (aday) kalıcı olup olmayacağına karar veren karşılaştırma: aday ile mevcut sonuç aynı test kesitlerinde elle ölçüme göre yarışır. Geçti: en az bir ölçümde iyileşme gürültü payından büyük ve hiçbir yerde kötüleşme yok. Kaldı: bir ölçümde ya da eski onaylı sette kötüleşme var, ya da aday kesit düşürmüş. Veri yetmiyor: hayvan az ya da fark gürültü payı içinde; kaç hayvan/kesit daha gerektiğini söyler.
 _Avoid_: ROI kapısı (karo seçen ayrı bir şey)
 
+**Fark saldırısı**:
+İki toplam sonucun (ör. bir kesit eksik ve tam) farkından tek bir kesitin ya da hayvanın değerini çıkarmak. Bu yüzden eval sayıları ancak bütün uygun kesitler tek bir koşuda eşleşince ve en az 6 hayvan varken verir; değilse "veri yetmiyor".
+_Avoid_: sızıntı (genel; bu belirli yol)
+
 **Eşli bootstrap**:
 Aynı hayvanlarda aday ve mevcut hatanın farkını alıp hayvanları yerine koyarak binlerce kez yeniden seçerek farkın ne kadar oynadığını ölçme yöntemi. "Eşli": her hayvan kendi farkıyla girer, hayvanlar arası doğal farklar sonucu bozmaz. Kapı studentize türünü (bootstrap-t) kullanır; az hayvanda düz yüzdelik türü gürültüyü iyileşme sanıyor.
 _Avoid_: permütasyon testi, kesit bazında bootstrap

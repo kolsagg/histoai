@@ -29,10 +29,11 @@ stdout'ta tek satır zarf: `{ok, command, run_id, summary, error}`. `error` vars
 - `histoai status PROJE --json`: koşu durumları (`run_id`, `state`, ilerleme).
 - `histoai explain RUN PROJE --json`: koşunun ayarları ve modeli.
 - `histoai eval template PROJE --json`: boş elle ölçüm tablosu.
-- `histoai eval compare PROJE --json`: program ve elle ölçüm farkı (yüzde hata, CCC, yön).
+- `histoai eval compare PROJE --json`: program ve elle ölçüm farkı (yüzde hata, CCC, yön); ayrım varsa yalnız ayarlama hayvanları. `veri yetmiyor` (çıkış 4): sayı yok, araştırmacıdan eksik kesitleri analiz etmesini ya da daha çok hayvan ölçmesini iste.
 - `histoai eval split PROJE --json`: hayvanları ayarlama ve test kümesine ayırır, bir kez.
 - `histoai eval suggest PROJE --json`: elle ölçülmesi en faydalı kesitler.
-- `histoai eval points PROJE --json`: kapiller nokta işaretleme doğruluğu.
+- `histoai eval points PROJE --json`: kapiller nokta işaretleme doğruluğu; `veri yetmiyor` compare ile aynı.
+- `histoai eval gate PROJE --candidate 01_analysis/A --current 01_analysis/B --json`: yalnız karar, gerekçe ve hayvan sayısı; test hatası gelmez, değişikliği kalıcı yapan yalnız `proposal-run`.
 - `histoai roi-accuracy PROJE --json`: ROI sınıflandırıcı doğruluğu.
 - `histoai propose --set KEY=VALUE --rationale METIN --json`: ayar önerisi yazar, çıkış 5.
 - `histoai proposals PROJE --json`: önerilerin durumu.

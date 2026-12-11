@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 # Goruntuler proje disinda durur: uzantiya gore, diskin her yerinde (//**) yasak.
-IMAGE_EXTENSIONS = ("lif", "czi", "tif", "tiff", "ome.tif", "png", "jpg", "npy", "npz", "h5")
+IMAGE_EXTENSIONS = ("lif", "czi", "tif", "tiff", "ome.tif", "png", "jpg", "jpeg", "npy", "npz", "h5")
 
 
 def deny_rules(folders: Iterable[str]) -> list[str]:
@@ -15,11 +15,18 @@ def deny_rules(folders: Iterable[str]) -> list[str]:
     rules += ["Read(//**/*.zarr)", "Read(//**/*.zarr/**)"]
     # "/klasor/**" ayar dosyasinin bulundugu proje kokune gore cozulur
     rules += [f"Read(/{f}/**)" for f in folders]
+    # elle ölçüm klasörü araştırmacının, program çıktısı yalnız gerçek analyze koşusundan: ajan ikisine de dosya
+    # araçlarıyla yazıp eval'e okutamasın (eval/project.py read_manual, compare/points)
+    from histoai.ui.core import PROJECT_SUBDIRS
+
+    rules += [f"Edit(/{PROJECT_SUBDIRS[k]}/**)" for k in ("manual", "analysis")]
     # Öneri onayı ve proje varsayılanı (.histoai/) ile bu izin dosyası ajanın dosya araçlarıyla yazılamaz;
     # onay imza anahtarı (~/.histoai/, proposals/approval.py ile aynı) okunamaz/yazılamaz; aday koşular
     # kesit bazında sonuç tutar. shortcut: kabuk/Python çalıştıran ajanı durdurmaz, gerekirse ayrı OS kullanıcısı
     rules += ["Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(/.histoai/candidates/**)",
               "Read(~/.histoai/**)", "Edit(~/.histoai/**)"]
+    # numune listesi (ui/core.py ProjectPaths.sample_sheet) ve yedekleri: hayvan/kesit kimliği, grup, görüntü yolu
+    rules += ["Read(/sample_sheet.csv)", "Read(/.histoai/sheet_backups/**)"]
     from histoai.proposals.approval import key_path
 
     key_dir = key_path().parent.resolve()

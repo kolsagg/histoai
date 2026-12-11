@@ -15,7 +15,7 @@ import yaml
 
 from histoai.agent.contract import AgentError
 from histoai.eval.metrics import agreement
-from histoai.eval.tables import MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair
+from histoai.eval.tables import KEY, MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair
 
 MANUAL_NAME = "manual_measurements.csv"
 MAP_NAME = "columns.yaml"
@@ -38,6 +38,19 @@ def _project(root: Path):  # noqa: ANN202 - ui.core ağır; yalnız eval komutun
 
     paths = ProjectPaths(Path(root).expanduser().resolve()).ensure()
     return paths, paths.root / PROJECT_SUBDIRS["manual"]
+
+
+def analysis_dir(root: Path, *runs: Path) -> Path:
+    """Projenin analiz klasörü; verilen koşu klasörleri onun dışındaysa ``run_outside_analysis``.
+
+    Ajan 01_analysis'e dosya araçlarıyla yazamaz (project_permissions); eval yalnız oradaki koşuları okursa
+    ajanın başka bir klasöre koyduğu sahte koşu ölçümlere girmez."""
+    from histoai.ui.core import PROJECT_SUBDIRS
+
+    out = Path(root).expanduser().resolve() / PROJECT_SUBDIRS["analysis"]
+    if not all(Path(r).expanduser().resolve().is_relative_to(out) for r in runs):
+        raise AgentError("run_outside_analysis")
+    return out
 
 
 def write_template(root: Path) -> dict[str, Any]:
@@ -64,6 +77,10 @@ def read_manual(root: Path, manual: Path | None = None, column_map: Path | None 
     _, manual_dir = _project(root)
     manual = Path(manual) if manual else manual_dir / MANUAL_NAME
     column_map = Path(column_map) if column_map else manual_dir / MAP_NAME
+    # ajanın kendi yazdığı uydurma tablo, toplamdan programın kesit değerini geri çıkarmasın (P3): yalnız
+    # araştırmacının 05_manual/ klasörü (izin dosyası ajana Read/Edit kapatır)
+    if not all(p.resolve().is_relative_to(manual_dir.resolve()) for p in (manual, column_map)):
+        raise AgentError("manual_outside_project")
     if not manual.is_file() or (column_map != manual_dir / MAP_NAME and not column_map.is_file()):
         raise AgentError("manual_not_found")
     try:
@@ -75,20 +92,42 @@ def read_manual(root: Path, manual: Path | None = None, column_map: Path | None 
 
 def compare_project(root: Path, manual: Path | None = None, column_map: Path | None = None) -> dict[str, Any]:
     """Programın kesit tablosunu elle ölçümle karşılaştırır, tam tabloları ``05_manual``e yazar.
-    Dönen sözlüğün ``measurements`` ve ``manual_rows_unused`` alanları ajana gidebilir."""
+    Ayrım (``eval split``) varsa yalnız ayarlama hayvanları kullanılır (``scope``: tune/all). ``MIN_ANIMALS``
+    altındaki ölçümün sayıları verilmez, ``status`` "veri yetmiyor" olur. Dönen sözlüğün ``tables`` dışındaki
+    alanları ajana gidebilir."""
     from histoai.aggregate.export import find_analysis_runs
+    from histoai.eval.gate import MIN_ANIMALS
+    from histoai.eval.split import SPLIT_NAME
+    from histoai.eval.suggest import _excluded_animals
 
-    runs = find_analysis_runs(Path(root))
+    runs = find_analysis_runs(analysis_dir(root))
     if not runs:
         raise AgentError("not_found")
     _, manual_dir = _project(root)
-    paired, unused = pair(load_program(runs), read_manual(root, manual, column_map))
+    man = read_manual(root, manual, column_map)
+    # yalnız en son tek koşu: koşulardan kesit kesit karışım, eksik kesitli iki çağrıyı tam gösterebilir (B1)
+    latest = max(runs, key=lambda d: (d / "sections.csv").stat().st_mtime)
+    paired, unused = pair(load_program([latest]), man)
     if paired.empty:
         raise AgentError("eval_no_match")
+    # test hayvanları ayar aramasına hiç girmez (yerel tablolara da)
+    skip = _excluded_animals(manual_dir, set(man["animal_id"]))
+    paired = paired[~paired["animal_id"].isin(skip)]
+    # uygun kesitler elle ölçüm tablosundan gelir (program tarafını ajan seçebilir)
+    eligible = (man[~man["animal_id"].isin(skip)].dropna(subset=["measurement"]).drop_duplicates(KEY)
+                .groupby("measurement").agg(n=("section_id", "size"), animals=("animal_id", "nunique")))
     metrics = agreement(paired)
     paired.assign(difference=paired["program"] - paired["manual"]).to_csv(manual_dir / SECTIONS_OUT, index=False)
     metrics.to_csv(manual_dir / METRICS_OUT, index=False)
     rows = [{k: _finite(v) for k, v in r.items()} for r in metrics.to_dict("records")]
-    return {"measurements": rows, "manual_rows_unused": unused, "tables": [manual_dir / SECTIONS_OUT,
-                                                                           manual_dir / METRICS_OUT]}
+    # sayılar yalnız program uygun kesitlerin hepsini eşlediğinde ve en az MIN_ANIMALS hayvanda verilir; yoksa
+    # az hayvanda toplam tek hayvana yaklaşır, eksik kesitli iki çağrının farkı o kesitin değerini verir (B1)
+    rows = [r if r["n_sections"] == eligible.loc[r["measurement"], "n"]
+            and eligible.loc[r["measurement"], "animals"] >= MIN_ANIMALS
+            else {**{k: r[k] for k in ("measurement", "n_sections", "n_animals")},
+                  "n_sections_eligible": int(eligible.loc[r["measurement"], "n"])} for r in rows]
+    ok = bool(rows) and all("percent_error" in r for r in rows)
+    return {"status": "ok" if ok else "veri yetmiyor", "scope": "tune" if (manual_dir / SPLIT_NAME).is_file()
+            else "all", "min_animals": MIN_ANIMALS, "measurements": rows, "manual_rows_unused": unused,
+            "tables": [manual_dir / SECTIONS_OUT, manual_dir / METRICS_OUT]}
 

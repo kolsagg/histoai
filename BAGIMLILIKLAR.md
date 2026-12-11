@@ -40,3 +40,6 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 - Skill komut listesi (`.claude/skills/histoai/SKILL.md` içindeki `histoai ...` komutları) -> CLI komutları (src/histoai/cli.py, agent komutları); komut yeniden adlandırılır ya da silinirse skill ajana var olmayan komutu öğretir
   kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_skill_commands.py
   bozuksa: SKILL.md komut listesini yeni komut adlarına çek (değişiklik öneri + kapı + onay yolundan geçer); testi değiştirme
+- Numune listesi adı ve yedek klasörü (ui/core.py `ProjectPaths.sample_sheet` = `<kök>/sample_sheet.csv`, `save_project_sheet` yedeği `.histoai/sheet_backups`; hayvan/kesit kimliği, grup etiketi, görüntü yolu içerir) -> izin dosyası kuralları (project_permissions.py `Read(/sample_sheet.csv)`, `Read(/.histoai/sheet_backups/**)`); ad ya da klasör değişirse liste ajana açılır
+  kontrol: grep -q 'self.root / "sample_sheet.csv"' src/histoai/ui/core.py && grep -q '"sheet_backups"' src/histoai/ui/core.py && grep -q '"Read(/sample_sheet.csv)", "Read(/.histoai/sheet_backups/\*\*)"' src/histoai/project_permissions.py
+  bozuksa: deny kurallarını listenin yeni adına/klasörüne çek
