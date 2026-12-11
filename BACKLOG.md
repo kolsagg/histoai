@@ -14,5 +14,5 @@ Format:
 
 ## 2026-12-11 Spec #1 uygulaması
 - Done: Spec #1 uygulaması spec-1-entegrasyon dalında tamam; main'e birleşme araştırmacının onayını bekliyor (Q7, D1).
-- Remaining: Açık kararlar: R2 kapı katılığı, R3 kabuk ajanı kalan riski, #14 eşikleri (2 µm temas, 14 µm damar sınırı), #13 doku maskesi riskleri, varsayılan backend classical kalsın mı, .TIF büyük harf deny eşleşmesi doğrulanmadı.
+- Remaining: Açık kararlar: R2 kapı katılığı, R3 kabuk ajanı kalan riski, #14 eşikleri (2 µm temas, 14 µm damar sınırı), #13 doku maskesi riskleri, varsayılan backend classical kalsın mı, karışık harfli uzantılar (.Tif) deny kapsamında değil (küçük ve büyük harf E ile ayrı ayrı kapatıldı).
 - Where: dal spec-1-entegrasyon
