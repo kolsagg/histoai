@@ -31,6 +31,7 @@ from histoai.io import ChannelMapper, open_image
 from histoai.metadata import SampleSheet
 from histoai.metadata.schema import Organ, normalise_token
 from histoai.plugins import available_plugins, get_plugin
+from histoai.project_permissions import write_deny_rules
 from histoai.qc.thumbnails import save_thumbnail
 
 IMAGE_SUFFIXES = (".lif", ".ome.tif", ".ome.tiff", ".tif", ".tiff")
@@ -533,7 +534,7 @@ def launch_detached(cmd: Sequence[str], log: Path) -> subprocess.Popen:
 
 # ------------------------------------------------------------------ project folder
 PROJECT_SUBDIRS = {"analysis": "01_analysis", "crops": "02_hitl_crops", "models": "03_models",
-                   "results": "04_results"}
+                   "results": "04_results", "manual": "05_manual"}
 
 
 @dataclass(frozen=True)
@@ -598,6 +599,7 @@ class ProjectPaths:
     def ensure(self) -> ProjectPaths:
         for d in (self.analysis, self.crops_root, self.models, self.results, self.internal):
             d.mkdir(parents=True, exist_ok=True)
+        write_deny_rules(self.root, (v for k, v in PROJECT_SUBDIRS.items() if k != "models"))
         return self
 
     def stain_run(self, stain: str) -> Path | None:
