@@ -159,8 +159,9 @@ def decide(project: Path, proposal_id: str, approve: bool, *, run_id: str | None
     diff = prop.get("diff")
     if not isinstance(diff, dict) or not all(isinstance(v, dict) and "new" in v for v in diff.values()):
         raise AgentError("invalid_proposal")
-    stain_key, _ = _validated_diff(prop.get("stain"), {k: v["new"] for k, v in diff.items()})
-    if stain_key != prop["stain"] or shown_hash(prop) != shown:
+    stain_key, fresh = _validated_diff(prop.get("stain"), {k: v["new"] for k, v in diff.items()})
+    # old değerleri de güncel varsayılanla eşleşmeli (uydurma old reddedilir)
+    if stain_key != prop["stain"] or fresh != diff or shown_hash(prop) != shown:
         raise AgentError("invalid_proposal")
     prop = {**prop, "status": APPROVED if approve else REJECTED,
             "decision": {"by": decided_by, "at": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),

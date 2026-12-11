@@ -162,3 +162,24 @@ def test_ui_page_approve_and_reject_buttons_record_decision(tmp_path: Path) -> N
     next(x for x in at.button if x.key == f"prop_Reject_{b['id']}").click().run()
     st = {p["id"]: p["status"] for p in list_proposals(tmp_path)}
     assert st == {a["id"]: "onaylandı", b["id"]: "reddedildi"}
+
+
+def test_forged_old_value_cannot_be_approved(tmp_path: Path) -> None:
+    a = create_proposal(tmp_path, "wga_ib4", {"segmentation.threshold_scale": 1.2}, "r", "")
+    _tamper(tmp_path, a["id"], diff={"segmentation.threshold_scale": {"old": 0.5, "new": 1.2}})
+    with pytest.raises(AgentError):
+        decide(tmp_path, a["id"], True, run_id=None, shown=_h(tmp_path, a["id"]))
+
+
+def test_ui_click_after_file_change_is_rejected(tmp_path: Path) -> None:
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    a = create_proposal(tmp_path, "wga_ib4", {"segmentation.threshold_scale": 1.2}, "r", "")
+    at = AppTest.from_file(str(Path(__file__).parents[1] / "src" / "histoai" / "ui" / "app.py"), default_timeout=180)
+    at.session_state["project"] = str(tmp_path)
+    at.run()
+    _tamper(tmp_path, a["id"], rationale="gösterilmeyen yeni gerekçe")  # çizimden sonra, tıklamadan önce
+    next(x for x in at.button if x.key == f"prop_Approve_{a['id']}").click().run()
+    assert {p["status"] for p in list_proposals(tmp_path)} == {"bekliyor"}
+    assert any("changed" in e.value for e in at.error)

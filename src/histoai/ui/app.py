@@ -643,6 +643,14 @@ with tab4:
 with st.expander("Agent proposals (setting changes awaiting your approval)", expanded=False):
     from histoai import proposals as prop_store
 
+    def _decide_cb(root: str, pid: str, ok: bool, shown: str) -> None:
+        try:
+            prop_store.decide(Path(root), pid, ok, run_id=prop_store.latest_run_id(Path(root)), shown=shown)
+        except Exception:  # noqa: BLE001 - bozuk ya da değişmiş öneri onaylanamaz
+            S["prop_error"] = pid
+
+    if S.pop("prop_error", None):
+        st.error("A proposal was invalid or changed after you saw it; it was not decided. Review it again.")
     if not P:
         st.info("Select a project folder first.")
     else:
@@ -659,14 +667,9 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
             if it["status"] == prop_store.PENDING:
                 a, r = st.columns(2)
                 for col, ok, label in ((a, True, "Approve"), (r, False, "Reject")):
-                    if col.button(label, key=f"prop_{label}_{it['id']}", **WIDE):
-                        try:
-                            prop_store.decide(P.root, it["id"], ok, run_id=prop_store.latest_run_id(P.root),
-                                              shown=prop_store.shown_hash(it))
-                        except Exception:  # noqa: BLE001 - bozuk ya da değişmiş öneri onaylanamaz
-                            st.error("This proposal is invalid or changed; it was not decided.")
-                        else:
-                            st.rerun()
+                    # özet çizim anında bağlanır: tıklamada dosya yeniden okunsa da kullanıcının gördüğüne bağlı kalır
+                    col.button(label, key=f"prop_{label}_{it['id']}", on_click=_decide_cb,
+                               args=(str(P.root), it["id"], ok, prop_store.shown_hash(it)), **WIDE)
             elif isinstance(it.get("decision"), dict):
                 st.text(f"Decided {it['decision'].get('at')} | run {it['decision'].get('run_id') or '-'}")
             st.divider()
