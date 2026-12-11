@@ -30,7 +30,7 @@ def test_status_json_reports_finished_run(project: Path, study: Path) -> None:
     assert env["ok"] is True and env["command"] == "status" and env["error"] is None
     (run,) = env["summary"]["runs"]
     assert run["state"] == "done" and run["stain"] == "wga_ib4"
-    assert run["sections_done"] == 2 and run["sections_total"] == 2
+    assert run["sections_done"] == 2 and run["sections_total"] == 2 and run["sections_failed"] == 0
     assert run["duration_s"] > 0 and run["run_id"].startswith("analyze_run_")
 
 
@@ -55,6 +55,25 @@ def test_status_json_failed_run_names_section_only_by_anonymous_code(tmp_path: P
     (run,) = env["summary"]["runs"]
     assert run["state"] == "failed" and run["failed_section"] == "kesit-02"
     assert run["sections_done"] == 1 and run["sections_total"] == 3 and run["run_id"] is None
+
+
+def test_status_json_counts_failed_sections_from_run_record(tmp_path: Path, study: Path) -> None:
+    """#15 biçimi: kayıttaki hatalı kesitlerden ajana yalnız sayı gider (ad, hata metni gitmez)."""
+    from histoai.metadata import SampleSheet
+
+    s = SampleSheet.load(study).samples[0]
+    d = tmp_path / "01_analysis"
+    d.mkdir()
+    (d / "params_wga_ib4.json").write_text("{}")
+    (d / "_runs").mkdir()
+    (d / "_runs" / "analyze_run_20261211T101500Z.json").write_text(json.dumps({"parameters": {
+        "n_sections": 3, "failed_sections": [{"animal_id": s.animal_id, "section_id": s.section_id,
+                                              "error": f"OSError: cannot read {s.file} ({s.condition})"}]}}))
+    res = runner.invoke(app, ["status", str(tmp_path), "--json"])
+    assert res.exit_code == 0
+    (run,) = assert_agent_safe(res.stdout, study, extra_paths=[tmp_path], stderr=res.stderr)["summary"]["runs"]
+    assert run["state"] == "done" and run["run_id"] == "analyze_run_20261211T101500Z"
+    assert (run["sections_done"], run["sections_total"], run["sections_failed"]) == (2, 3, 1)
 
 
 def test_status_json_running_run(tmp_path: Path, study: Path) -> None:
@@ -91,9 +110,44 @@ def test_status_json_unexpected_error_exit_1_without_exception_text(tmp_path: Pa
     assert "broken file" not in res.stdout
 
 
-def test_bad_argument_exit_2_and_nothing_on_stdout() -> None:
-    res = runner.invoke(app, ["status", "--json", "--no-such-flag"])
-    assert res.exit_code == 2 and res.stdout == ""
+@pytest.mark.parametrize("argv", [["status", "--json", "--no-such-flag", "{secret}"],
+                                  ["{secret}", "--json"], ["analyze", "{secret}", "--json"]])
+def test_bad_arguments_give_bad_args_envelope_and_silent_stderr(study: Path, argv: list[str]) -> None:
+    """Click argüman değerini yineler (yol, numune adı); --json kipinde bu hiçbir yere gitmez."""
+    from histoai.metadata import SampleSheet
+
+    secret = str(SampleSheet.load(study).samples[0].file)
+    res = runner.invoke(app, [a.format(secret=secret) for a in argv])
+    assert res.exit_code == 2
+    env = assert_agent_safe(res.stdout, study, stderr=res.stderr)
+    assert env["error"]["code"] == "bad_args" and res.stderr == ""
+
+
+def test_json_mode_sends_logs_and_warnings_to_project_log_not_stderr(project: Path, study: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+    import sys
+    import warnings
+
+    from histoai.agent import collect_status
+    from histoai.metadata import SampleSheet
+
+    s = SampleSheet.load(study).samples[0]
+
+    def noisy(path: Path) -> dict:
+        logging.getLogger("histoai.engine").warning("live preview disabled for %s/%s", s.animal_id, s.section_id)
+        warnings.warn(f"cannot read {s.file} ({s.genotype})", UserWarning, stacklevel=1)
+        print(f"progress {s.animal_id}", file=sys.stderr)
+        return collect_status(path)
+
+    monkeypatch.setattr("histoai.agent.collect_status", noisy)
+    monkeypatch.chdir(project)
+    res = runner.invoke(app, ["status", ".", "--json"])
+    assert res.exit_code == 0
+    assert_agent_safe(res.stdout, study, run_dirs=[project / "01_analysis"], extra_paths=[project], stderr=res.stderr)
+    assert res.stderr == ""
+    log = (project / "01_analysis" / "agent.log").read_text(encoding="utf-8")
+    assert "live preview disabled for" in log and "cannot read" in log and "progress" in log
 
 
 def test_exit_codes_are_fixed() -> None:

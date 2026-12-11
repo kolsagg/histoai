@@ -39,7 +39,9 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
     "not_found": (ExitCode.NOT_FOUND, "No histoai analysis run found at the given path.",
                   "Pass the project folder or the folder given to `histoai analyze --out`."),
     "unexpected": (ExitCode.UNEXPECTED, "Unexpected error ({kind}).",
-                   "Ask the researcher to run the same command without --json and check the details locally."),
+                   "Ask the researcher to check 01_analysis/agent.log or rerun the command without --json locally."),
+    "bad_args": (ExitCode.BAD_ARGS, "Invalid command-line arguments.",
+                 "Run `histoai <command> --help` to see the valid arguments and options."),
 }
 PARAMS: dict[str, re.Pattern[str]] = {
     "kind": re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}"),  # istisna sınıfı adı
@@ -80,7 +82,7 @@ def run_json(command: str, fn: Callable[[], dict[str, Any] | tuple[dict[str, Any
     except AgentError as e:
         text, code = envelope(command, error=e), e.exit_code
     except Exception as e:  # noqa: BLE001 - ajana yalnız istisna türü gider, metin (yol/ad içerebilir) gitmez
-        log.error("unexpected %s; rerun without --json to see the details", type(e).__name__)
+        log.exception("unexpected error in --json mode")  # yalnız günlük dosyasına (json_mode)
         err = AgentError("unexpected", kind=type(e).__name__)
         text, code = envelope(command, error=err), err.exit_code
     typer.echo(text)

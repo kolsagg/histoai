@@ -4,7 +4,7 @@ Ajan (Claude Code) histoai'yi `--json` bayrağıyla çalıştırır. Kod: `src/h
 
 ## Zarf
 
-`--json` verildiğinde stdout'a yalnız tek satırlık bir JSON zarfı yazılır; günlükler stderr'e gider.
+`--json` verildiğinde stdout'a yalnız tek satırlık bir JSON zarfı yazılır; stderr boş kalır.
 
 ```json
 {"ok": true, "command": "status", "run_id": null, "summary": {"runs": [...]}, "error": null}
@@ -16,7 +16,11 @@ Ajan (Claude Code) histoai'yi `--json` bayrağıyla çalıştırır. Kod: `src/h
 - `summary`: komutun özeti; yalnız izin listesindeki alanlar (aşağıda). Hata varsa `null`.
 - `error`: `{code, message, suggestion}` ya da `null`. Metinler sabittir (`ERRORS`); istisna metni ve dosya yolu ajana gitmez, beklenmeyen hatada yalnız istisna türü gider.
 
-Hatalı bayrak gibi argüman hatalarını Click yakalar: çıkış kodu 2, stdout boş, açıklama stderr'de.
+Hatalı bayrak ya da bilinmeyen komut gibi argüman hataları da zarf olur: `bad_args`, çıkış kodu 2, sabit metin (Click'in argüman değerini yineleyen mesajı gösterilmez).
+
+## Günlükler (karar B1)
+
+Ajan komutları kabukta çalıştırdığı için stderr'i de okur. Bu yüzden `--json` kipinde günlükler, Python uyarıları ve stderr'e yazılan her şey çalışma klasöründeki `01_analysis/agent.log` dosyasına eklenir (proje izin dosyası bu klasörü ajana kapatır). Çalışma klasöründe `01_analysis` yoksa atılır. Zarf günlüğün içeriğini taşımaz; beklenmeyen hatanın önerisi yalnız bu sabit yolu anar. Sınır: C kütüphanelerinin doğrudan işletim sistemi düzeyinde stderr'e yazdığı satırlar yakalanmaz.
 
 ## Çıkış kodları
 
@@ -42,7 +46,7 @@ Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `ke
 1. `VIEWS`'a komutun özet şeklini ekle (yalnız gereken alanlar, dizeler kalıpla).
 2. Gerekirse `ERRORS`'a sabit metinli hata kodu ekle.
 3. Komutta `if json_out: run_json("<komut>", lambda: ...)`.
-4. Testte çıktıyı `tests/agent_privacy.py::assert_agent_safe` ile denetle.
+4. Testte çıktıyı `tests/agent_privacy.py::assert_agent_safe(res.stdout, ..., stderr=res.stderr)` ile denetle.
 
 ## Komutlar
 
@@ -50,4 +54,4 @@ Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `ke
 
 `YOL`: proje klasörü ya da `histoai analyze --out` klasörü (varsayılan: bulunulan klasör); kendisi ve iki alt düzeyi taranır. Koşu yoksa `not_found` (3).
 
-`summary.runs[]` (en yenisi önce): `run_id`, `state` (`running` / `done` / `failed` / `unknown`), `stain`, `sections_done`, `sections_total`, `duration_s`, `failed_section` (yalnız `failed` iken, `kesit-NN`). `unknown`: canlı önizleme kapalıyken kayıt yok (koşu sürüyor ya da yarıda kesildi).
+`summary.runs[]` (en yenisi önce): `run_id`, `state` (`running` / `done` / `failed` / `unknown`), `stain`, `sections_done`, `sections_total`, `sections_failed` (yalnız `done` iken; koşu kaydındaki hatalı kesit sayısı, adları ve hata metinleri gitmez), `duration_s`, `failed_section` (yalnız `failed` iken, `kesit-NN`). `unknown`: canlı önizleme kapalıyken kayıt yok (koşu sürüyor ya da yarıda kesildi).

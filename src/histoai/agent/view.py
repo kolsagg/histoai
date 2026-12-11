@@ -29,6 +29,7 @@ VIEWS: dict[str, dict[str, Any]] = {
         "stain": PLUGIN_KEY,
         "sections_done": int,
         "sections_total": int,
+        "sections_failed": int,
         "duration_s": float,
         "failed_section": SECTION_CODE,
     }]},

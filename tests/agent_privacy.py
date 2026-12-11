@@ -68,12 +68,15 @@ def _contains(text: str, needle: str) -> bool:
 
 
 def assert_agent_safe(stdout: str, sheet: Path, *, run_dirs: Iterable[Path] = (),
-                      extra_paths: Iterable[Path] = ()) -> dict[str, Any]:
-    """stdout = yalnız JSON zarfı ve içinde gizli veri yok. Çözülmüş zarfı döndürür."""
+                      extra_paths: Iterable[Path] = (), stderr: str = "") -> dict[str, Any]:
+    """stdout = yalnız JSON zarfı ve içinde gizli veri yok; ``stderr`` (ajan onu da okur) gizli dize
+    içermiyor. Çözülmüş zarfı döndürür."""
     env = json.loads(stdout)  # stdout'ta JSON dışında bir şey varsa burada kırılır
     assert set(env) == {"ok", "command", "run_id", "summary", "error"}, env
     secrets = private_strings(sheet, extra_paths)
     values = section_values(run_dirs)
+    leaked = [s for s in secrets if _contains(stderr, s)]
+    assert not leaked, f"gizli dize stderr'de: {leaked!r}"
     for leaf in _leaves(env):
         if isinstance(leaf, str):
             leaked = [s for s in secrets if _contains(leaf, s)]

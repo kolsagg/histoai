@@ -37,10 +37,14 @@ def _run(d: Path) -> dict[str, Any]:
     run: dict[str, Any] = {"run_id": None, "stain": params.stem.removeprefix("params_"),
                            "sections_done": live.get("sections_done"), "sections_total": live.get("sections_total")}
     if rec is not None:
-        n = int(((_read_json(rec) or {}).get("parameters") or {}).get("n_sections", 0))
-        run |= {"run_id": rec.stem, "state": "done", "sections_done": n, "sections_total": n}
+        p = (_read_json(rec) or {}).get("parameters") or {}
+        n = int(p.get("n_sections", 0))
+        # #15 hatalı kesitleri kayda yazar; ajana yalnız sayısı gider (ad ve hata metni gitmez).
+        # shortcut: anonim kod (kesit-NN) yok, kayıtta kesitin koşu sırası tutulmuyor; tutulunca eklenmeli
+        failed = len(p.get("failed_sections") or [])
+        run |= {"run_id": rec.stem, "state": "done", "sections_done": n - failed, "sections_total": n,
+                "sections_failed": failed}
         end = rec.stat().st_mtime
-        # #15: kayıtta hatalı kesitler tutulunca burada section_code(...) ile anonim olarak eklenecek
     elif live.get("state") == "failed":
         run |= {"state": "failed", "failed_section": section_code(int(live.get("sections_done", 0)) + 1)}
         end = live_path.stat().st_mtime
