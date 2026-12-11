@@ -592,6 +592,33 @@ def proposals(
         typer.echo(f"{i['proposal_id']}: {i['status']}  {', '.join(i['changed_keys'])}")
 
 
+@app.command("roi-accuracy")
+def roi_accuracy(
+    path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """ROI classifier accuracy by animal-wise cross-validation (totals only)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.roi_classifier import accuracy_from_memory
+    from histoai.ui.core import ProjectPaths
+
+    def go() -> dict:
+        if not path.is_dir():
+            raise AgentError("project_not_found")
+        r = accuracy_from_memory(ProjectPaths(path).crops_root)
+        return {k: r[k] for k in ("method", "accuracy", "n_labels", "n_animals", "n_folds")}
+
+    if json_out:
+        run_json("roi-accuracy", go)
+    try:
+        r = go()
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    acc = "-" if r["accuracy"] is None else f"{r['accuracy']:.3f}"
+    typer.echo(f"{r['method']}: accuracy {acc} ({r['n_labels']} labels, {r['n_animals']} animals, {r['n_folds']} folds)")
+
+
 # --------------------------------------------------------------------------- ui
 UI_THEME = {"theme.base": "dark", "theme.primaryColor": "#4FC3F7", "theme.backgroundColor": "#0E1117",
             "theme.secondaryBackgroundColor": "#1A1F2B", "theme.textColor": "#E6E6E6"}

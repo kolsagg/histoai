@@ -40,6 +40,9 @@ VIEWS: dict[str, dict[str, Any]] = {
     "proposals": {"proposals": [{"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "stain": PLUGIN_KEY,
                                  "changed_keys": [SETTING_KEY], "n_changes": int}],
                   "counts": {k: int for k in sorted(PROPOSAL_STATUS)}},
+    # yalnız toplam sayılar: hayvan ya da karo bazında değer yok
+    "roi-accuracy": {"method": frozenset({"classifier", "not enough labels"}), "accuracy": float,
+                     "n_labels": int, "n_animals": int, "n_folds": int},
 }
 
 
