@@ -1,6 +1,6 @@
 # Ajan CLI sözleşmesi (`--json`)
 
-Ajan (Claude Code) histoai'yi `--json` bayrağıyla çalıştırır. Kod: `src/histoai/agent/`.
+Ajan (Claude Code) histoai'yi `--json` bayrağıyla çalıştırır. Kod: `src/histoai/agent/`. Ajana anlatan skill: `.claude/skills/histoai/SKILL.md` (komut listesi bu belgeyle uyumlu olmalı, `tests/test_skill_commands.py`).
 
 ## Zarf
 
