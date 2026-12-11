@@ -20,6 +20,7 @@ Leica LAS X `.lif` dosyalarından kesit bazında histoloji ölçümü yapan ve h
 | `ui/` | Streamlit sayfası (`app.py`) + başsız UI mantığı (`core.py`, koddan çıkarıldı: README'ye göre) | streamlit | CLI komutları |
 | `fixtures/` | doğruluk referanslı sentetik kesitler (testler ve demo) | numpy | `tests/` |
 | `agent/` | ajan (Claude Code) sözleşmesi: `--json` zarfı, sabit çıkış kodları, izin listeli ajan görünümü (`view.py` `VIEWS`, gizlilik tek noktada), `--json` kipinde stderr'in `01_analysis/agent.log`'a yönlendirilmesi, `status` durum okuyucu; belge `docs/agent-cli.md` | typer | `cli.py`, koşu klasörleri |
+| `proposals/` | ajanın ayar önerileri: `.histoai/proposals/<id>.json`; yalnız UI (`decide`) onaylar/reddeder, CLI onaylayamaz, analiz bu dosyaları okumaz | pydantic | `cli.py` (propose, proposals), `ui/app.py` |
 | `cli.py` | `histoai` komutları: inspect, sheet, analyze, aggregate, convert, fixtures, hitl, ui, plugins, device, status | typer | hepsi |
 
 ## Data

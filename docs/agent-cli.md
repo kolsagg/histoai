@@ -55,3 +55,13 @@ Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `ke
 `YOL`: proje klasörü ya da `histoai analyze --out` klasörü (varsayılan: bulunulan klasör); kendisi ve iki alt düzeyi taranır. Koşu yoksa `not_found` (3).
 
 `summary.runs[]` (en yenisi önce): `run_id`, `state` (`running` / `done` / `failed` / `unknown`), `stain`, `sections_done`, `sections_total`, `sections_failed` (yalnız `done` iken; koşu kaydındaki hatalı kesit sayısı, adları ve hata metinleri gitmez), `duration_s`, `failed_section` (yalnız `failed` iken, `kesit-NN`). `unknown`: canlı önizleme kapalıyken kayıt yok (koşu sürüyor ya da yarıda kesildi).
+
+### `histoai propose --set KEY=VALUE ... --rationale METIN [--expected METIN] [--stain wga_ib4] [--path PROJE] --json`
+
+Ayar önerisi yazar: `<proje>/.histoai/proposals/<id>.json` (id, created, stain, diff `{anahtar: {old, new}}`, rationale, expected_effect, status `bekliyor`, decision). Ayarlara dokunmaz. `KEY` boyanın parametre modelindeki noktalı anahtardır (`segmentation.threshold_scale`), `VALUE` JSON. Bilinmeyen boya/anahtar, geçersiz değer, boş fark ya da 1000 karakterden uzun metin: `invalid_proposal` (2). Başarıda çıkış kodu **5** (onay bekliyor), `ok: true`. `summary`: `proposal_id`, `status`, `changed_keys` (değerler gitmez).
+
+### `histoai proposals [PROJE] --json`
+
+`summary.proposals[]`: `proposal_id`, `status` (`bekliyor` / `onaylandı` / `reddedildi` / `kapıdan geçti` / `kapıda kaldı`), `stain`, `changed_keys`, `n_changes`; `summary.counts`: durum başına sayı. Gerekçe ve ayar değerleri gitmez. Proje klasörü yoksa `project_not_found` (3).
+
+CLI'da onay komutu ve gizli bayrak yoktur; `onaylandı`/`reddedildi` durumunu yalnız UI sayfası (`ui/app.py` "Agent proposals", `proposals.decide`) verir ve kararı koşu kimliği ile o andaki ayar görüntüsüyle kaydeder. Analiz öneri dosyalarını okumaz; onaylı önerinin aday koşusu #10'un işidir.

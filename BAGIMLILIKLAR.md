@@ -16,3 +16,6 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 - `--json` kipi günlük klasörü (src/histoai/agent/json_mode.py `LOG_DIR`) -> proje düzeni (src/histoai/ui/core.py `PROJECT_SUBDIRS["analysis"]`, izin dosyası bu klasörü ajana kapatır)
   kontrol: grep -q '"analysis": "01_analysis"' src/histoai/ui/core.py && grep -q 'LOG_DIR = "01_analysis"' src/histoai/agent/json_mode.py
   bozuksa: LOG_DIR'i yeni analiz klasörü adına çek; günlük dosyası izin dosyasının kapattığı bir klasörde kalmalı
+- Öneri kimliği ve durum kalıbı (src/histoai/agent/view.py `PROPOSAL_ID`, `PROPOSAL_STATUS`) -> öneri deposu (src/histoai/proposals/store.py `ID_RE`, `STATUSES`)
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_proposals.py -k "propose_json or proposals_json"
+  bozuksa: iki tarafı eşitle; kalıp uymazsa alan ajan çıktısından sessizce düşer

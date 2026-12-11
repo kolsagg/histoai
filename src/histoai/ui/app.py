@@ -639,4 +639,31 @@ with tab4:
                     st.dataframe(top[["feature_ref", "feature_other", "n_animals", "spearman_rho", "spearman_q_bh"]]
                                  .head(15), hide_index=True, **WIDE)
 
+# ================================================================== proposals (#9): only here can one be approved
+with st.expander("Agent proposals (setting changes awaiting your approval)", expanded=False):
+    from histoai import proposals as prop_store
+
+    if not P:
+        st.info("Select a project folder first.")
+    else:
+        items = prop_store.list_proposals(P.root)
+        if not items:
+            st.caption("No proposals yet. The agent proposes with `histoai propose`; nothing changes until you approve.")
+        for it in reversed(items):
+            st.markdown(f"**{it['id']}** · {it['stain']} · `{it['status']}`")
+            st.dataframe(pd.DataFrame([{"setting": k, "old": str(v["old"]), "new": str(v["new"])}
+                                       for k, v in it["diff"].items()]), hide_index=True, **WIDE)
+            st.write(f"Why: {it['rationale']}")
+            if it.get("expected_effect"):
+                st.write(f"Expected effect: {it['expected_effect']}")
+            if it["status"] == prop_store.PENDING:
+                a, r = st.columns(2)
+                for col, ok, label in ((a, True, "Approve"), (r, False, "Reject")):
+                    if col.button(label, key=f"prop_{label}_{it['id']}", **WIDE):
+                        prop_store.decide(P.root, it["id"], ok, run_id=prop_store.latest_run_id(P.root))
+                        st.rerun()
+            elif it.get("decision"):
+                st.caption(f"Decided {it['decision']['at']} · run {it['decision']['run_id'] or '-'}")
+            st.divider()
+
 st.sidebar.caption(f"python {sys.version.split()[0]}")
