@@ -39,7 +39,7 @@ Sabittir, sürümler arasında değişmez (`tests/test_agent_cli.py::test_exit_c
 
 `summary` içindeki her alan `src/histoai/agent/view.py` içindeki `VIEWS` izin listesinden geçer. Listede olmayan alan yazılmaz; doğrulayıcıya uymayan değer (yanlış tür, kalıba uymayan dize) düşürülür. Ajana hiçbir zaman gitmeyenler: kesit ya da hayvan bazında değer, elle ölçüm değeri, grup etiketi, numune ve dosya adı, görüntü yolu.
 
-Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `kesit-NN`, kesitin o koşudaki 1 tabanlı sırası (`section_code`). Kodun gerçek adla eşleşmesi yalnız yerelde (UI) görülür.
+Bir kesitten söz etmek gerekirse gerçek ad yerine anonim kod kullanılır: `kesit-NN`; kod evreni projenin numune listesidir (sıralı benzersiz hayvan/kesit çiftleri, 1 tabanlı sıra; yalnız program tablosunda olan çiftler sona eklenir; `src/histoai/eval/codes.py`), koşuya göre değişmez. Kodun gerçek adla eşleşmesi yalnız yerelde (UI) görülür.
 
 Fark saldırısına karşı (`eval compare` / `eval points`): toplam sayılar yalnız bütün uygun elle ölçülmüş kesitler **tek bir koşuda** (01_analysis altındaki en son koşu) gerçek ölçümle eşleşince ve bu kesitler en az `min_animals` (6) hayvana yayılınca verilir; değilse `status` `veri yetmiyor`, çıkış 4, yalnız sayımlar. Böylece ajan bir kesiti düşürüp iki toplamın farkından tek kesit değeri çıkaramaz. Eval yalnız `01_analysis/` altındaki koşuları ve `05_manual/` içindeki elle ölçüm dosyalarını okur; izin dosyası ajanın bu iki klasöre yazmasını kapatır. Hayvan bazında baskınlık denetimi yok.
 
@@ -173,7 +173,7 @@ Bir koşunun hangi ayarlarla ve hangi modelle yapıldığını söyler; veri yok
 
 ## Model kaydında `best`
 
-`models/<boya>/<organ>/best.json` eval kapısından geçen son sürümü tutar. `latest` hep en yüksek sürümdür; kapıda kalan yeni model `latest`i ilerletir, `best`i değil. `ModelRegistry.advance_best(ref, decision)` yalnız `decision == "geçti"` iken ve yalnız sabit sürüme (`vNNN`; `latest`/`best`/`default` `ValueError`) ilerletir. Onu çağıran tek yol onaylı önerinin kapıdan geçmesidir (`proposal-run`). `<boya>/<organ>/best` kayıtlı `best`e, `<boya>/<organ>/default` `best`e çözülür; hiç geçen model yoksa `latest`e düşer ve günlüğe bir satır yazar (ajan stdout'una değil).
+`models/<boya>/<organ>/best.json` eval kapısından geçen son sürümü tutar. `latest` hep en yüksek sürümdür; kapıda kalan yeni model `latest`i ilerletir, `best`i değil. `ModelRegistry.advance_best(ref, decision)` yalnız `decision == "geçti"` iken ve yalnız sabit sürüme (`vNNN`; `latest`/`best`/`default` `ValueError`) ilerletir. Onu çağıran tek yol onaylı önerinin kapıdan geçmesidir (`proposal-run`). `<boya>/<organ>/best` kayıtlı `best`e, `<boya>/<organ>/default` `best`e çözülür; hiç geçen model yoksa `latest`e düşmez: kayıt çözümü `KeyError` verir, hücre bölütleme ise yerleşik `cyto3`e döner. Cellpose arka ucu seçili ve `segmentation.cellpose_model` verilmemişse analiz kayıttaki `best` sürümü (sabit `vNNN` olarak koşu kaydına yazılır, `explain` bunu gösterir) ya da yoksa `cyto3`ü kullanır; açık değer her zaman önceliklidir.
 
 ### `histoai eval points [PROJE] [--tolerance-um 3.0] --json`
 
@@ -192,6 +192,6 @@ Elle ölçülmesi en faydalı kesitler: `n` kesitin yaklaşık %70'i hatalı gö
 
 - "Hatalı görünen" elle veri gerektirmez: koşuda hata veren ya da ölçümü boş kalan kesit en üstte, sonra kesitin koşu dağılımına göre en uç ölçümü (sağlam z: `|x - medyan| / (1.4826 MAD)`). Rastgele pay kalan kesitlerden sabit tohumla (`seed`) seçilir: aynı girdi aynı listeyi verir.
 - Elle ölçülmüş kesitler çıkarılır. Ayrım (`split.json`) varsa yalnız ayarlama hayvanlarının kesitleri önerilir (`scope: tune`); "hatalı görünen" seçmek önyargılıdır, test hayvanı seçilirse kapı kararı şişer. Ayrıma henüz eklenmemiş ve ayrımın özetiyle test'e düşecek hayvan da çıkarılır. Ayrım yoksa `scope: all`.
-- Kod `kesit-NN`: sıralı benzersiz (hayvan, kesit) çiftlerinde 1 tabanlı sıra (`code_table`). Gerçek adlı tam liste `05_manual/suggested_sections.csv`de (`code, reason, animal_id, section_id, score`); UI'da "Sections worth measuring by hand" bölümünde görünür.
+- Kod `kesit-NN`: projenin numune listesindeki sıralı benzersiz (hayvan, kesit) çiftlerinde 1 tabanlı sıra (`code_table`; program tablosuna özgü çiftler sona eklenir). Gerçek adlı tam liste `05_manual/suggested_sections.csv`de (`code, reason, animal_id, section_id, score`); UI'da "Sections worth measuring by hand" bölümünde görünür.
 
 `summary`: `sections[]` (`code`, `reason`: `looks_wrong` / `random`), `n_suggested`, `n_looks_wrong`, `n_random`, `n_candidates`, `n_already_measured`, `scope`, `seed`. Hata: koşu yoksa `not_found` (3).
