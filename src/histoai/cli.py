@@ -724,5 +724,47 @@ def eval_split(
                f"({out['n_added']} added, seed {out['seed']})")
 
 
+@eval_app.command("gate")
+def eval_gate(
+    path: ProjectArg = Path("."),
+    candidate: Annotated[Path, typer.Option(help="Analysis folder of the candidate (its sections.csv)")] = ...,
+    current: Annotated[Path, typer.Option(help="Analysis folder of the current setting (its sections.csv)")] = ...,
+    manual: Annotated[Path | None, typer.Option(help="Manual table (default: 05_manual/manual_measurements.csv)")] = None,
+    column_map: Annotated[Path | None, typer.Option("--map", help="Column map (default: 05_manual/columns.yaml)")] = None,
+    json_out: JsonOpt = False,
+) -> None:
+    """Gate: is the candidate better than the current result beyond noise on the frozen test animals?
+    Paired bootstrap over animals; decision geçti (exit 0), kaldı or veri yetmiyor (exit 4)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.eval.gate import gate_exit_code, gate_project
+
+    def run() -> tuple:
+        out = gate_project(path, candidate, current, manual, column_map)
+        return out, None, gate_exit_code(out)
+
+    if json_out:
+        run_json("eval gate", run)
+    try:
+        out, _, code = run()
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"gate: {out['decision']} ({', '.join(out['reasons'])}); {out['n_test_animals']} test animals, "
+               f"{out['ci_level']:.1%} CI, {out['n_sections_missing']} candidate sections missing")
+    for r in out["measurements"]:
+        if r["change"] == "too_few_animals":
+            typer.echo(f"  {r['measurement']}: too few animals ({r['n_animals']} < {out['min_animals']})")
+            continue
+        bar = "" if r["threshold"] is None else f", replicate bar {r['threshold']:.3g}%"
+        typer.echo(f"  {r['measurement']}: {r['change']}  error {r['current_error']:.3g}% -> "
+                   f"{r['candidate_error']:.3g}%  diff CI [{r['ci_low']:.3g}, {r['ci_high']:.3g}]  "
+                   f"({r['direction']}{bar})")
+    old = out["old_sets"]
+    typer.echo(f"old approved sets: {old['n_sets']} ({old['n_checked']} checked, {old['n_worse']} worse)")
+    if out["more_animals"] is not None:
+        typer.echo(f"need about {out['more_animals']} more animals (~{out['more_sections']} sections) measured by hand")
+    raise typer.Exit(int(code))
+
+
 if __name__ == "__main__":
     app()
