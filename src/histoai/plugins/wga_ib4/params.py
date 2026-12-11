@@ -180,9 +180,9 @@ class RoiParams(_Strict):
 
 
 class SmartRoiParams(_Strict):
-    """Pre-segmentation Smart ROI gate (:mod:`histoai.plugins.wga_ib4.roi_gate`): gate tiles
-    are scored by a local classifier trained on the researcher's approve/reject clicks
-    (02_hitl_crops/roi_memory.json); below ``min_labels`` the rule-based score is used."""
+    """Segmentasyon öncesi Akıllı ROI kapısı (:mod:`histoai.plugins.wga_ib4.roi_gate`): kapı
+    karoları araştırmacının onay/ret tıklamalarıyla eğitilen yerel sınıflandırıcıyla puanlanır
+    (02_hitl_crops/roi_memory.json); ``min_labels`` altında kural tabanlı puan kullanılır."""
 
     gate_tile_um: float = Field(400.0, gt=0, description="Edge of one gate tile (the unit that is kept or rejected)")
     thumb_px: int = Field(512, ge=64, description="Gate tiles are scored at most at this size")
@@ -213,10 +213,10 @@ class SmartRoiParams(_Strict):
 
 
 class TissueMaskParams(_Strict):
-    """Tissue mask (:mod:`histoai.plugins.wga_ib4.tissue`): tissue = smoothed WGA above
-    ``glass_frac`` x the myocyte-interior level measured 1-4 µm from membranes. Cardiomyocyte
-    segmentation produces no objects outside it (blank glass, gaps, tears), and thresholds are
-    calibrated only on tiles that are mostly tissue and not rejected by the Smart ROI gate."""
+    """Doku maskesi (:mod:`histoai.plugins.wga_ib4.tissue`): doku = membranlardan 1-4 µm
+    içeride ölçülen miyosit iç düzeyinin ``glass_frac`` katından parlak yumuşatılmış WGA.
+    Kardiyomiyosit segmentasyonu bunun dışında nesne üretmez (boş cam, boşluk, yırtık); eşikler
+    yalnız çoğu doku olan ve Akıllı ROI kapısının reddetmediği karolarda kalibre edilir."""
 
     enabled: bool = True
     threshold: Literal["auto"] | float = Field("auto", description="'auto' or an absolute WGA intensity")

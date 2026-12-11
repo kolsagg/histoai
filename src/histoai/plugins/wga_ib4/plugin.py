@@ -291,7 +291,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         if on_disk:
             lab_dir.mkdir(parents=True, exist_ok=True)
 
-        # 0. Smart ROI gate: before any Cellpose/MPS model is created 
+        # 0. Akıllı ROI kapısı: herhangi bir Cellpose/MPS modeli oluşturulmadan önce
         sroi = self._smart_roi_gate(img, idx, px, sample, out_dir, notes)
         skip = sroi.skip_tiles(grid)
         # doku maskesi (F3); eşikler yalnız doku içeren, kapıdan geçen karolardan (F2)

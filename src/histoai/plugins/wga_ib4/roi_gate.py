@@ -67,9 +67,9 @@ def crops_root_for(out_dir: Path) -> Path:
 
 
 def classify_rejection(result: dict[str, Any]) -> str:
-    """One of REJECT_CLASSES (or ``low_score``) from the features."""
-    # only the unambiguous features name an artefact. Not the
-    # coherence: smart_roi's per-pixel coherence is ~0.7 on transverse membrane networks too
+    """Özniteliklerden REJECT_CLASSES sınıflarından biri (ya da ``low_score``)."""
+    # artefaktı yalnız kesin öznitelikler adlandırır. Tutarlılık (coherence) değil: smart_roi'nin
+    # piksel başı tutarlılığı enine membran ağlarında da ~0.7
     f = result.get("features") or {}
     if f.get("fold_artifact_score", 0.0) > 2.2:
         return "fold"
@@ -207,14 +207,14 @@ def run_gate(img: da.Array, channels: dict[str, int], px: float, p: SmartRoiPara
         rows.append(row)
     del raws
 
-    # 3. score (classifier from the researcher's clicks, rules below min_labels)
+    # 3. puanla (araştırmacının tıklamalarından sınıflandırıcı, min_labels altında kurallar)
     crops_root = Path(crops_root)
     crops_root.mkdir(parents=True, exist_ok=True)
     hook = on_stage(f"Smart ROI: scoring {len(candidates)} tiles", len(candidates)) if on_stage else None
     try:
         results = smart_roi.score_candidate_tiles(candidates, memory_dir=crops_root,
                                                   min_labels=p.min_labels) if candidates else []
-    except Exception as e:  # noqa: BLE001  (a failing scorer must never stop an analysis)
+    except Exception as e:  # noqa: BLE001  (puanlayıcının hatası analizi asla durdurmamalı)
         log.warning("smart ROI scoring failed: %s", e)
         return GateResult(f"error: {e}", notes=[f"Smart ROI gate skipped: scoring failed ({e})"])
     if hook:
