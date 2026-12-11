@@ -11,7 +11,8 @@ from PIL import Image, ImageDraw
 
 from histoai.io.models import SeriesInfo
 
-_COLORS = {"WGA": (255, 0, 0), "IB4": (0, 255, 0), "DAPI": (0, 0, 255), "Red": (255, 0, 0), "Green": (0, 255, 0), "Blue": (0, 0, 255),
+_COLORS = {"WGA": (255, 0, 0), "IB4": (0, 255, 0), "DAPI": (0, 0, 255),
+           "Red": (255, 0, 0), "Green": (0, 255, 0), "Blue": (0, 0, 255),
            "CD31": (0, 255, 0)}
 _FALLBACK = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255)]
 

@@ -213,7 +213,8 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
     Params = WgaIb4Params
     params: WgaIb4Params
     key_metrics = {
-        "n_cm_accepted": "Cardiomyocyte count", "n_capillaries_in_roi": "Capillary count", "csa_um2_mean": "Cardiomyocyte CSA (um2)",
+        "n_cm_accepted": "Cardiomyocyte count", "n_capillaries_in_roi": "Capillary count",
+        "csa_um2_mean": "Cardiomyocyte CSA (um2)",
         "capillary_to_cm_ratio_pooled": "Capillary:CM ratio",
         "capillary_density_per_mm2_pooled": "Capillary density (/mm2)",
         "interstitial_wga_pct": "Interstitial/perivascular WGA fibrosis (%)",

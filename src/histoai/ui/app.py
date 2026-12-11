@@ -275,7 +275,8 @@ with tab1:
 
         with st.expander(f"Thumbnails ({len(picked) or len(shown)} series)", expanded=False):
             src_df = picked if len(picked) else shown
-            n_max = len(src_df) if len(src_df) in (0, 1) else st.slider("How many", 1, min(60, len(src_df)), min(12, len(src_df)), key="t1_nthumb")
+            n_max = len(src_df) if len(src_df) in (0, 1) else st.slider(
+                "How many", 1, min(60, len(src_df)), min(12, len(src_df)), key="t1_nthumb")
             if st.button("Render thumbnails"):
                 paths, caps = [], []
                 prog = st.progress(0.0)
