@@ -411,7 +411,12 @@ with tab2:
             st.markdown("**Parameters** (defaults = validated plugin defaults + project defaults; only changes are saved)")
             for st_key in run_stains:
                 st.markdown(f"*{st_key}*")
-                defaults = core.param_defaults(st_key, sheet_p.parent)
+                proj_dir = sheet_p.parent
+                try:
+                    defaults = core.param_defaults(st_key, proj_dir)
+                except Exception as e:  # noqa: BLE001 - bozuk/imzasız dosya: analiz de durur, burada uyarılır
+                    st.error(str(getattr(e, "message", e)))
+                    proj_dir, defaults = None, core.param_defaults(st_key)
                 values = {}
                 cols = st.columns(4)
                 for i, ctl in enumerate(core.PARAM_CONTROLS.get(st_key, [])):
@@ -429,7 +434,7 @@ with tab2:
                                          ["classical", *core.registered_models(st_key), "cyto3"], key=f"p_{st_key}_model",
                                          help="Fine-tuned models from tab 3 (03_models) or built-in cyto3")
                 try:
-                    overrides[st_key] = core.merge(core.param_overrides(st_key, values, sheet_p.parent),
+                    overrides[st_key] = core.merge(core.param_overrides(st_key, values, proj_dir),
                                                    core.model_params(st_key, model))
                 except Exception as e:  # noqa: BLE001
                     st.error(f"{st_key}: {e}")
