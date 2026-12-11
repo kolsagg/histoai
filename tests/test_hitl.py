@@ -285,6 +285,24 @@ def test_cli_full_loop(study: Path, fake_cp: ModelRegistry, tmp_path: Path) -> N
     assert res.exit_code == 0 and "wga_ib4/heart/v001" in res.output, res.output
 
 
+def test_train_inside_project_registers_under_project_models(dataset: Path, fake_cp: ModelRegistry,
+                                                             monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # proje içindeki veri kümesi: ortam değişkeni yoksa kayıt <proje>/03_models olur, çalışma klasörüne ./models değil
+    monkeypatch.delenv("HISTOAI_MODELS_DIR")
+    proj = tmp_path / "proj"
+    ds = proj / "04_hitl" / "dataset"
+    shutil.copytree(dataset, ds)
+    (proj / "sample_sheet.csv").write_text("x\n")
+    elsewhere = tmp_path / "cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    res = runner.invoke(app, ["hitl", "train", str(ds), "--epochs", "2"])
+    assert res.exit_code == 0 and "wga_ib4/heart/v001" in res.output, res.output
+    assert (proj / "03_models" / "wga_ib4").exists() and not (elsewhere / "models").exists()
+    res = runner.invoke(app, ["hitl", "train", str(ds), "--epochs", "2", "--models-dir", str(tmp_path / "explicit")])
+    assert res.exit_code == 0 and (tmp_path / "explicit" / "wga_ib4").exists()
+
+
 def test_export_from_run_uses_run_params(study: Path, tmp_path: Path) -> None:
     run = tmp_path / "run"
     analyze_sheet(SampleSheet.load(study), "wga_ib4", run, params={"segmentation": {"h_maxima_um": 2.5}},
