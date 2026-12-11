@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -65,36 +66,59 @@ def params_snapshot(stain: str) -> dict[str, Any]:
         raise AgentError("invalid_proposal") from e
 
 
+def _validated_diff(stain: str, new_values: dict[str, Any]) -> tuple[str, dict[str, dict[str, Any]]]:
+    """Boyayı ve anahtarları/değerleri gerçek ayar modeline karşı doğrular; (normal boya anahtarı, diff).
+    Hem yazarken hem karar verirken çağrılır (dosyaya güvenilmez)."""
+    from histoai.metadata.schema import normalise_token
+    from histoai.plugins import get_plugin
+
+    if not isinstance(new_values, dict) or not new_values:
+        raise AgentError("invalid_proposal")
+    try:
+        plugin = get_plugin(stain)
+    except (KeyError, TypeError) as e:
+        raise AgentError("invalid_proposal") from e
+    base = plugin.Params().model_dump(mode="json")
+    merged = json.loads(json.dumps(base))
+    diff: dict[str, dict[str, Any]] = {}
+    for key, new in new_values.items():
+        if not isinstance(key, str) or not KEY_RE.fullmatch(key):
+            raise AgentError("invalid_proposal")
+        _field(plugin.Params, key)
+        diff[key] = {"old": _get(base, key), "new": new}
+        _set(merged, key, new)
+    try:
+        plugin.Params.model_validate(merged)  # değer türü ve sınırları gerçek modelden
+    except ValidationError as e:
+        raise AgentError("invalid_proposal") from e
+    return normalise_token(plugin.key), diff
+
+
+def _check_texts(rationale: Any, expected_effect: Any) -> None:
+    if not all(isinstance(t, str) and len(t) <= MAX_TEXT for t in (rationale, expected_effect)):
+        raise AgentError("invalid_proposal")
+
+
 def create_proposal(project: Path, stain: str, new_values: dict[str, Any], rationale: str,
                     expected_effect: str) -> Proposal:
     """Doğrulanmış öneriyi ``bekliyor`` durumuyla yazar. Ayarlara dokunmaz."""
     project = Path(project)
     if not project.is_dir():
         raise AgentError("project_not_found")
-    if not new_values or len(rationale) > MAX_TEXT or len(expected_effect) > MAX_TEXT:
-        raise AgentError("invalid_proposal")
-    base = params_snapshot(stain)
-    from histoai.plugins import get_plugin
-
-    params_cls = get_plugin(stain).Params
-    merged = json.loads(json.dumps(base))
-    diff: dict[str, dict[str, Any]] = {}
-    for key, new in new_values.items():
-        if not KEY_RE.fullmatch(key):
-            raise AgentError("invalid_proposal")
-        _field(params_cls, key)
-        diff[key] = {"old": _get(base, key), "new": new}
-        _set(merged, key, new)
-    try:
-        params_cls.model_validate(merged)  # değer türü ve sınırları gerçek modelden
-    except ValidationError as e:
-        raise AgentError("invalid_proposal") from e
+    _check_texts(rationale, expected_effect)
+    stain_key, diff = _validated_diff(stain, new_values)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    prop: Proposal = {"id": f"prop_{stamp}_{secrets.token_hex(2)}", "created": stamp, "stain": stain,
+    prop: Proposal = {"id": f"prop_{stamp}_{secrets.token_hex(2)}", "created": stamp, "stain": stain_key,
                       "diff": diff, "rationale": rationale, "expected_effect": expected_effect,
                       "status": PENDING, "decision": None}
     _write(project, prop)
     return prop
+
+
+def shown_hash(prop: Proposal) -> str:
+    """Kullanıcıya gösterilen içeriğin özeti; onay bu özete bağlanır."""
+    shown = {k: prop.get(k) for k in ("stain", "diff", "rationale", "expected_effect")}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def _write(project: Path, prop: Proposal) -> None:
@@ -118,12 +142,26 @@ def list_proposals(project: Path) -> list[Proposal]:
     return out
 
 
-def decide(project: Path, proposal_id: str, approve: bool, *, run_id: str | None,
+def decide(project: Path, proposal_id: str, approve: bool, *, run_id: str | None, shown: str,
            decided_by: str = "ui") -> Proposal:
     """Yalnız UI çağırır: ``bekliyor`` öneriyi onaylar ya da reddeder; karar koşu kimliği ve ayar
-    görüntüsüyle kaydedilir. Bekleyen olmayan öneri değişmez."""
+    görüntüsüyle kaydedilir. ``shown`` = kullanıcıya gösterilen önerinin ``shown_hash``i; dosya
+    gösterimden sonra değiştiyse ya da yüklenen öneri doğrulamadan geçmezse ``invalid_proposal``.
+
+    shortcut: ajanın yazabildiği dosyadaki ``status`` güvenilir değildir; öneriyi uygulayacak kod (#10)
+    kararı ayrıca doğrulamalı (yazma yasağı + imza), buradaki kontroller yalnız UI onayını sağlamlaştırır."""
     prop = next((p for p in list_proposals(project) if p["id"] == proposal_id), None)
-    if prop is None or prop["status"] != PENDING:
+    if prop is None or prop["status"] != PENDING or prop.get("decision") is not None:
+        raise AgentError("invalid_proposal")
+    if not ID_RE.fullmatch(prop["id"]):
+        raise AgentError("invalid_proposal")
+    _check_texts(prop.get("rationale"), prop.get("expected_effect"))
+    diff = prop.get("diff")
+    if not isinstance(diff, dict) or not all(isinstance(v, dict) and "new" in v for v in diff.values()):
+        raise AgentError("invalid_proposal")
+    stain_key, fresh = _validated_diff(prop.get("stain"), {k: v["new"] for k, v in diff.items()})
+    # old değerleri de güncel varsayılanla eşleşmeli (uydurma old reddedilir)
+    if stain_key != prop["stain"] or fresh != diff or shown_hash(prop) != shown:
         raise AgentError("invalid_proposal")
     prop = {**prop, "status": APPROVED if approve else REJECTED,
             "decision": {"by": decided_by, "at": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),

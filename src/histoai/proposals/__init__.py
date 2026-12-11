@@ -14,6 +14,8 @@ from histoai.proposals.store import (
     decide,
     latest_run_id,
     list_proposals,
+    shown_hash,
 )
 
-__all__ = ["ID_RE", "PENDING", "STATUSES", "Proposal", "create_proposal", "decide", "latest_run_id", "list_proposals"]
+__all__ = ["ID_RE", "PENDING", "STATUSES", "Proposal", "create_proposal", "decide", "latest_run_id",
+           "list_proposals", "shown_hash"]

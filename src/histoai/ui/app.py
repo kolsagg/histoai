@@ -638,6 +638,14 @@ with tab4:
 with st.expander("Agent proposals (setting changes awaiting your approval)", expanded=False):
     from histoai import proposals as prop_store
 
+    def _decide_cb(root: str, pid: str, ok: bool, shown: str) -> None:
+        try:
+            prop_store.decide(Path(root), pid, ok, run_id=prop_store.latest_run_id(Path(root)), shown=shown)
+        except Exception:  # noqa: BLE001 - bozuk ya da değişmiş öneri onaylanamaz
+            S["prop_error"] = pid
+
+    if S.pop("prop_error", None):
+        st.error("A proposal was invalid or changed after you saw it; it was not decided. Review it again.")
     if not P:
         st.info("Select a project folder first.")
     else:
@@ -645,20 +653,20 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
         if not items:
             st.caption("No proposals yet. The agent proposes with `histoai propose`; nothing changes until you approve.")
         for it in reversed(items):
-            st.markdown(f"**{it['id']}** · {it['stain']} · `{it['status']}`")
-            st.dataframe(pd.DataFrame([{"setting": k, "old": str(v["old"]), "new": str(v["new"])}
-                                       for k, v in it["diff"].items()]), hide_index=True, **WIDE)
-            st.write(f"Why: {it['rationale']}")
+            # ajanın yazdığı metin Markdown değil düz metin olarak gösterilir (enjeksiyon)
+            st.text(f"{it.get('id')} | {it.get('stain')} | {it.get('status')}")
+            st.json(it.get("diff"), expanded=True)
+            st.text(f"Why: {it.get('rationale')}")
             if it.get("expected_effect"):
-                st.write(f"Expected effect: {it['expected_effect']}")
+                st.text(f"Expected effect: {it['expected_effect']}")
             if it["status"] == prop_store.PENDING:
                 a, r = st.columns(2)
                 for col, ok, label in ((a, True, "Approve"), (r, False, "Reject")):
-                    if col.button(label, key=f"prop_{label}_{it['id']}", **WIDE):
-                        prop_store.decide(P.root, it["id"], ok, run_id=prop_store.latest_run_id(P.root))
-                        st.rerun()
-            elif it.get("decision"):
-                st.caption(f"Decided {it['decision']['at']} · run {it['decision']['run_id'] or '-'}")
+                    # özet çizim anında bağlanır: tıklamada dosya yeniden okunsa da kullanıcının gördüğüne bağlı kalır
+                    col.button(label, key=f"prop_{label}_{it['id']}", on_click=_decide_cb,
+                               args=(str(P.root), it["id"], ok, prop_store.shown_hash(it)), **WIDE)
+            elif isinstance(it.get("decision"), dict):
+                st.text(f"Decided {it['decision'].get('at')} | run {it['decision'].get('run_id') or '-'}")
             st.divider()
 
 st.sidebar.caption(f"python {sys.version.split()[0]}")
