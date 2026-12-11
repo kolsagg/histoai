@@ -5,3 +5,5 @@ __pycache__/
 .ruff_cache/
 *.ome.zarr/
 _runs/
+test_*-FLR/
+runs/
