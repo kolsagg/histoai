@@ -25,6 +25,7 @@ SECTION_CODE = re.compile(r"kesit-\d{2,}")
 PLUGIN_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 PROPOSAL_ID = re.compile(r"prop_\d{8}T\d{6}Z_[0-9a-f]{4}")
 SETTING_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")  # yalnız anahtar, değer ajana gitmez
+MODEL_NAME = re.compile(r"[a-z0-9_]+(/[a-z0-9_]+/(v\d{3,}|latest|best|default))?")  # yerleşik ad ya da kayıt sürümü
 PROPOSAL_STATUS = frozenset({"bekliyor", "onaylandı", "reddedildi", "kapıdan geçti", "kapıda kaldı"})
 
 VIEWS: dict[str, dict[str, Any]] = {
@@ -93,6 +94,17 @@ VIEWS: dict[str, dict[str, Any]] = {
         "n_bootstrap": int,
         "min_animals": int,
     },
+    # yalnız sayısal/mantıksal ayarlar ve model adı-sürümü; metin ayarları (yol, ad olabilir) yalnız sayılır
+    "explain": {
+        "run_id": RUN_ID,
+        "stain": PLUGIN_KEY,
+        "n_sections": int,
+        "backend": frozenset({"classical", "cellpose"}),
+        "model": {"kind": frozenset({"builtin", "registry", "file"}), "name": MODEL_NAME},
+        "settings": [{"key": SETTING_KEY, "value": float}],
+        "flags": [{"key": SETTING_KEY, "value": bool}],
+        "n_other_settings": int,
+    },
 }
 
 
@@ -103,8 +115,10 @@ def section_code(index: int) -> str:
 
 
 def _leaf_ok(value: Any, rule: Any) -> bool:
+    if rule is bool:
+        return isinstance(value, bool)
     if isinstance(value, bool):
-        return False  # bool bir int alt türü; hiçbir yaprak bool beklemiyor
+        return False  # bool bir int alt türü; yalnız bool kuralı bool kabul eder
     if rule is int:
         return isinstance(value, int)
     if rule is float:

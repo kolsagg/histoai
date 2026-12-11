@@ -592,6 +592,29 @@ def proposals(
         typer.echo(f"{i['proposal_id']}: {i['status']}  {', '.join(i['changed_keys'])}")
 
 
+@app.command()
+def explain(
+    run: Annotated[str, typer.Argument(help="Run id as `histoai status` reports it (analyze_run_<UTC>)")],
+    path: Annotated[Path, typer.Argument(help="Project folder or `histoai analyze --out` folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Which settings and which model a run used (numeric/boolean settings only, no data)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.agent.explain import explain_run
+
+    if json_out:
+        run_json("explain", lambda: explain_run(run, path))
+    try:
+        s, _ = explain_run(run, path)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    m = s["model"] or {}
+    typer.echo(f"{s['stain']}: backend {s['backend']}, model {m.get('name', m.get('kind', '-'))}")
+    for r in (*s["settings"], *s["flags"]):
+        typer.echo(f"  {r['key']} = {r['value']}")
+
+
 @app.command("roi-accuracy")
 def roi_accuracy(
     path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),

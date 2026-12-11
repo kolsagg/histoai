@@ -25,3 +25,6 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 - Kapı dosyaları (src/histoai/eval/split.py `split.json`, eval/gate.py `gate_sets.json`; hayvan ve kesit kimliği içerir) -> proje düzeni `PROJECT_SUBDIRS["manual"]` (`05_manual`) ve izin dosyası (ui/core.py `write_deny_rules`, models dışındaki klasörleri ajana kapatır); klasör adı ya da deny kuralı değişirse ayrım dosyası ajana açılır
   kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_eval_gate.py -k denied_to_the_agent
   bozuksa: kapı dosyalarını yine deny kuralı olan bir klasöre yaz (`_project()` `05_manual`i verir); testi değiştirme
+- `histoai explain` (src/histoai/agent/explain.py) -> koşu kaydı `_runs/analyze_run_*.json` `parameters.plugin_params` (core/engine.py) ve model kaydı `best.json` (hitl/registry.py `BEST_FILE`); kayıt biçimi değişirse ayar ve model ajana sessizce eksik gider
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_explain.py tests/test_model_best.py
+  bozuksa: explain.py `_flatten` girdisini motorun yazdığı yeni kayıt şekline çek; testi değiştirme

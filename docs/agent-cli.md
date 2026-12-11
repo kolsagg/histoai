@@ -135,3 +135,13 @@ Karar (`decision`) ve gerekçe (`reasons`):
 `summary` (ajana yalnız bunlar gider): `decision`, `reasons`, `measurements[]` (`measurement`, `n_animals`, `n_sections`, `current_error`, `candidate_error` (hayvanlar üzerinden ortalama çıta üstü yüzde hata; 6'dan az hayvanda yazılmaz), `ci_low`, `ci_high` (yüzde puan), `change`, `direction` (aday `over` / `under` ölçüyor), `threshold`, `more_test_animals`), `n_test_animals`, `n_unassigned_animals` (elle ölçülmüş ama ayrıma eklenmemiş hayvan: `eval split` çalıştırılmalı), `n_sections_missing`, `old_sets`, `more_animals`, `more_sections`, `ci_level`, `n_bootstrap`, `min_animals`. Hayvan ya da kesit kimliği ve hayvan/kesit bazında değer gitmez.
 
 Hatalar: ayrım yoksa `split_not_found` (3), aday ya da mevcut klasörde koşu yoksa `not_found` (3), elle ölçüm hataları `eval compare` ile aynı, hiçbir test kesiti eşleşmiyorsa `eval_no_match` (3).
+
+## `histoai explain RUN [PATH] --json`
+
+Bir koşunun hangi ayarlarla ve hangi modelle yapıldığını söyler; veri yok. `RUN` `histoai status`un verdiği koşu kimliğidir (`analyze_run_<UTC>`); `PATH` proje ya da `analyze --out` klasörü. Kimlik biçime uymuyorsa ya da kayıt yoksa `not_found` (3).
+
+`summary`: `run_id`, `stain`, `n_sections`, `backend`, `model` (`kind`: `builtin` / `registry` / `file`; `name`: yerleşik ad ya da `boya/organ/vNNN`, `file` iken ad yok), `settings[]` (`key`, sayısal `value`), `flags[]` (`key`, `true`/`false`), `n_other_settings` (metin ve liste ayarlar: yol ya da ad olabilir, yalnız sayılır).
+
+## Model kaydında `best`
+
+`models/<boya>/<organ>/best.json` eval kapısından geçen son sürümü tutar. `latest` hep en yüksek sürümdür; kapıda kalan yeni model `latest`i ilerletir, `best`i değil. `ModelRegistry.advance_best(ref, decision)` yalnız `decision == "geçti"` iken ilerletir (kapı kararını bu işleve bağlayan CLI/UI kancası henüz yok). `<boya>/<organ>/best` kayıtlı `best`e, `<boya>/<organ>/default` `best`e çözülür; hiç geçen model yoksa `latest`e düşer ve günlüğe bir satır yazar (ajan stdout'una değil).
