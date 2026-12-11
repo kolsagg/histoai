@@ -3,6 +3,7 @@ written verbatim into each run's parameter snapshot."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -176,23 +177,35 @@ class RoiParams(_Strict):
 
 class SmartRoiParams(_Strict):
     """Pre-segmentation Smart ROI gate (:mod:`histoai.plugins.wga_ib4.roi_gate`): gate tiles
-    are scored by the ROI memory (02_hitl_crops/roi_memory.json) and the Qwen-VL referee
-    (local Ollama, unloaded with keep_alive=0 before segmentation starts)."""
+    are scored by a local classifier trained on the researcher's approve/reject clicks
+    (02_hitl_crops/roi_memory.json); below ``min_labels`` the rule-based score is used."""
 
     gate_tile_um: float = Field(400.0, gt=0, description="Edge of one gate tile (the unit that is kept or rejected)")
     thumb_px: int = Field(512, ge=64, description="Gate tiles are scored at most at this size")
     min_tissue_frac: float = Field(0.45, ge=0, le=1, description="Only tiles with at least this tissue "
                                    "fraction are scored; the rest (section edge, glass) is analysed as usual")
     stretch_low_pct: float = Field(0.5, ge=0, lt=50, description="Section-wide low percentile of the RGB stretch")
-    use_vision_referee: bool = Field(True, description="Ask Qwen-VL via Ollama (else ROI memory score only)")
-    ollama_model: str = Field("qwen3-vl:8b", description="Ollama vision model; '' = first installed Qwen-VL/LLaVA")
-    unload_before_segmentation: bool = Field(True, description="Unload the Ollama model (keep_alive=0) before Cellpose/MPS")
+    min_labels: int = Field(20, ge=1, description="Fewer approve/reject clicks than this (or only one class): "
+                            "the rule-based gate is used instead of the classifier")
     uncertain_action: Literal["keep", "skip"] = Field("keep", description="Uncertain tiles: analyse (keep) or leave out")
     reject_low_score: bool = Field(False, description="Also reject low-score tiles without a recognised artefact "
                                    "(else they are treated as uncertain)")
     max_reject_frac: float = Field(0.6, gt=0, le=1, description="If more scored tiles than this would be rejected, "
                                    "the gate is ignored for the section (staining unlike the training examples)")
     max_uncertain_saved: int = Field(50, ge=0, description="Uncertain tiles saved for review per section")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_referee(cls, data: Any) -> Any:
+        """Eski ayar dosyalari (Ollama hakemi) bozulmasin: anahtarlar uyariyla yok sayilir."""
+        if not isinstance(data, dict):
+            return data
+        legacy = [k for k in ("use_vision_referee", "ollama_model", "unload_before_segmentation") if k in data]
+        if legacy:
+            logging.getLogger(__name__).warning(
+                "smart_roi ayari %s yok sayildi: gorsel LLM hakemi kaldirildi, kapi yerel siniflandirici kullaniyor",
+                ", ".join(legacy))
+        return {k: v for k, v in data.items() if k not in legacy}
 
 
 class TilingParams(_Strict):
@@ -223,7 +236,7 @@ class WgaIb4Params(_Strict):
         "mask (dapi.gate_erosion_um)")
     fibrosis: WgaFibrosisParams = Field(default_factory=WgaFibrosisParams)
     use_smart_roi: bool = Field(
-        True, description="Score tissue tiles before segmentation (ROI memory + Qwen-VL) and skip "
+        True, description="Score tissue tiles before segmentation (local classifier / rules) and skip "
         "longitudinal fibres, papillary muscle, lumen voids and tissue folds")
     smart_roi: SmartRoiParams = Field(default_factory=SmartRoiParams)
     roi: RoiParams = Field(default_factory=lambda: RoiParams(envelope_dilation_um=15.0))

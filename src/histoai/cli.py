@@ -521,6 +521,77 @@ def status(
                    f"{r['duration_s']}s  {r['run_id'] or ''}{failed}")
 
 
+# --------------------------------------------------------------------------- öneri akışı (#9)
+def _proposal_view(p: dict) -> dict:
+    return {"proposal_id": p["id"], "status": p["status"], "stain": p["stain"],
+            "changed_keys": list(p["diff"]), "n_changes": len(p["diff"])}
+
+
+@app.command()
+def propose(
+    set_: Annotated[list[str], typer.Option("--set", help="Setting change KEY=VALUE (dotted key of the stain's "
+                                            "parameter model, VALUE as JSON), repeatable")],
+    rationale: Annotated[str, typer.Option(help="Why this change")],
+    expected: Annotated[str, typer.Option(help="Expected effect")] = "",
+    stain: Annotated[str, typer.Option(help="Plugin key (see `histoai plugins`)")] = "wga_ib4",
+    path: Annotated[Path, typer.Option(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Propose a setting change. Writes a pending proposal file; it never changes any setting.
+    Only the researcher can approve it, in the UI (exit code 5 = awaiting approval)."""
+    from histoai.agent import AgentError, ExitCode, run_json
+    from histoai.proposals import create_proposal
+
+    def go() -> tuple:
+        values = {}
+        for item in set_:
+            key, sep, raw = item.partition("=")
+            if not sep:
+                raise AgentError("invalid_proposal")
+            try:
+                values[key] = json.loads(raw)
+            except ValueError:
+                values[key] = raw
+        p = create_proposal(path, stain, values, rationale, expected)
+        return _proposal_view(p), None, ExitCode.AWAITING_APPROVAL
+
+    if json_out:
+        run_json("propose", go)
+    try:
+        p = go()[0]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"{p['proposal_id']}: {p['status']} ({', '.join(p['changed_keys'])}); approve it in the UI")
+    raise typer.Exit(int(ExitCode.AWAITING_APPROVAL))
+
+
+@app.command()
+def proposals(
+    path: Annotated[Path, typer.Argument(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """List the setting proposals and their status (bekliyor, onaylandı, reddedildi, kapıdan geçti, kapıda kaldı)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.proposals import STATUSES, list_proposals
+
+    def go() -> dict:
+        if not path.is_dir():
+            raise AgentError("project_not_found")
+        items = [_proposal_view(p) for p in list_proposals(path)]
+        return {"proposals": items, "counts": {s: sum(i["status"] == s for i in items) for s in STATUSES}}
+
+    if json_out:
+        run_json("proposals", go)
+    try:
+        items = go()["proposals"]
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    for i in items:
+        typer.echo(f"{i['proposal_id']}: {i['status']}  {', '.join(i['changed_keys'])}")
+
+
 # --------------------------------------------------------------------------- ui
 UI_THEME = {"theme.base": "dark", "theme.primaryColor": "#4FC3F7", "theme.backgroundColor": "#0E1117",
             "theme.secondaryBackgroundColor": "#1A1F2B", "theme.textColor": "#E6E6E6"}

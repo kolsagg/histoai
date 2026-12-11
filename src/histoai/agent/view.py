@@ -23,6 +23,9 @@ log = logging.getLogger("histoai.agent")
 RUN_ID = re.compile(r"analyze_run_\d{8}T\d{6}Z")
 SECTION_CODE = re.compile(r"kesit-\d{2,}")
 PLUGIN_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+PROPOSAL_ID = re.compile(r"prop_\d{8}T\d{6}Z_[0-9a-f]{4}")
+SETTING_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")  # yalnız anahtar, değer ajana gitmez
+PROPOSAL_STATUS = frozenset({"bekliyor", "onaylandı", "reddedildi", "kapıdan geçti", "kapıda kaldı"})
 
 VIEWS: dict[str, dict[str, Any]] = {
     "status": {"runs": [{
@@ -52,6 +55,10 @@ VIEWS: dict[str, dict[str, Any]] = {
         }],
         "manual_rows_unused": int,
     },
+    "propose": {"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "changed_keys": [SETTING_KEY]},
+    "proposals": {"proposals": [{"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "stain": PLUGIN_KEY,
+                                 "changed_keys": [SETTING_KEY], "n_changes": int}],
+                  "counts": {k: int for k in sorted(PROPOSAL_STATUS)}},
 }
 
 
