@@ -14,11 +14,14 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from histoai.agent.contract import AgentError
+from histoai.proposals.approval import sign, verify
 
 PENDING = "bekliyor"
 APPROVED = "onaylandı"
 REJECTED = "reddedildi"
-STATUSES = (PENDING, APPROVED, REJECTED, "kapıdan geçti", "kapıda kaldı")
+GATE_PASSED = "kapıdan geçti"
+GATE_FAILED = "kapıda kaldı"
+STATUSES = (PENDING, APPROVED, REJECTED, GATE_PASSED, GATE_FAILED)
 ID_RE = re.compile(r"prop_\d{8}T\d{6}Z_[0-9a-f]{4}")
 KEY_RE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 MAX_TEXT = 1000
@@ -56,19 +59,23 @@ def _set(data: dict[str, Any], key: str, value: Any) -> None:
     data[last] = value
 
 
-def params_snapshot(stain: str) -> dict[str, Any]:
-    """Boyanın şu anki (varsayılan) ayarları."""
+def params_snapshot(stain: str, project: Path) -> dict[str, Any]:
+    """Boyanın projedeki şu anki varsayılan ayarları (eklenti varsayılanı + proje varsayılanı)."""
     from histoai.plugins import get_plugin
+    from histoai.proposals.defaults import project_defaults
+    from histoai.ui.core import merge
 
     try:
-        return get_plugin(stain).Params().model_dump(mode="json")
-    except KeyError as e:
+        base = get_plugin(stain).Params().model_dump(mode="json")
+    except (KeyError, TypeError) as e:
         raise AgentError("invalid_proposal") from e
+    return merge(base, project_defaults(project, stain))
 
 
-def _validated_diff(stain: str, new_values: dict[str, Any]) -> tuple[str, dict[str, dict[str, Any]]]:
+def _validated_diff(stain: str, new_values: dict[str, Any], project: Path) -> tuple[str, dict[str, dict[str, Any]]]:
     """Boyayı ve anahtarları/değerleri gerçek ayar modeline karşı doğrular; (normal boya anahtarı, diff).
-    Hem yazarken hem karar verirken çağrılır (dosyaya güvenilmez)."""
+    ``old`` = projedeki şu anki varsayılan. Hem yazarken, karar verirken hem uygularken çağrılır
+    (dosyaya güvenilmez)."""
     from histoai.metadata.schema import normalise_token
     from histoai.plugins import get_plugin
 
@@ -78,7 +85,7 @@ def _validated_diff(stain: str, new_values: dict[str, Any]) -> tuple[str, dict[s
         plugin = get_plugin(stain)
     except (KeyError, TypeError) as e:
         raise AgentError("invalid_proposal") from e
-    base = plugin.Params().model_dump(mode="json")
+    base = params_snapshot(stain, project)
     merged = json.loads(json.dumps(base))
     diff: dict[str, dict[str, Any]] = {}
     for key, new in new_values.items():
@@ -106,7 +113,7 @@ def create_proposal(project: Path, stain: str, new_values: dict[str, Any], ratio
     if not project.is_dir():
         raise AgentError("project_not_found")
     _check_texts(rationale, expected_effect)
-    stain_key, diff = _validated_diff(stain, new_values)
+    stain_key, diff = _validated_diff(stain, new_values, project)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     prop: Proposal = {"id": f"prop_{stamp}_{secrets.token_hex(2)}", "created": stamp, "stain": stain_key,
                       "diff": diff, "rationale": rationale, "expected_effect": expected_effect,
@@ -148,8 +155,8 @@ def decide(project: Path, proposal_id: str, approve: bool, *, run_id: str | None
     görüntüsüyle kaydedilir. ``shown`` = kullanıcıya gösterilen önerinin ``shown_hash``i; dosya
     gösterimden sonra değiştiyse ya da yüklenen öneri doğrulamadan geçmezse ``invalid_proposal``.
 
-    shortcut: ajanın yazabildiği dosyadaki ``status`` güvenilir değildir; öneriyi uygulayacak kod (#10)
-    kararı ayrıca doğrulamalı (yazma yasağı + imza), buradaki kontroller yalnız UI onayını sağlamlaştırır."""
+    Karar proje dışındaki anahtarla imzalanır (approval.py); dosyadaki ``status`` tek başına güvenilmez,
+    öneriyi uygulayan kod ``approval_verified`` ile doğrular."""
     prop = next((p for p in list_proposals(project) if p["id"] == proposal_id), None)
     if prop is None or prop["status"] != PENDING or prop.get("decision") is not None:
         raise AgentError("invalid_proposal")
@@ -159,15 +166,29 @@ def decide(project: Path, proposal_id: str, approve: bool, *, run_id: str | None
     diff = prop.get("diff")
     if not isinstance(diff, dict) or not all(isinstance(v, dict) and "new" in v for v in diff.values()):
         raise AgentError("invalid_proposal")
-    stain_key, fresh = _validated_diff(prop.get("stain"), {k: v["new"] for k, v in diff.items()})
+    stain_key, fresh = _validated_diff(prop.get("stain"), {k: v["new"] for k, v in diff.items()}, project)
     # old değerleri de güncel varsayılanla eşleşmeli (uydurma old reddedilir)
     if stain_key != prop["stain"] or fresh != diff or shown_hash(prop) != shown:
         raise AgentError("invalid_proposal")
-    prop = {**prop, "status": APPROVED if approve else REJECTED,
-            "decision": {"by": decided_by, "at": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
-                         "run_id": run_id, "settings_snapshot": params_snapshot(prop["stain"])}}
+    status = APPROVED if approve else REJECTED
+    decision = {"by": decided_by, "at": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), "run_id": run_id}
+    decision["sig"] = sign(_approval_payload(prop, status, decision), create_key=True)
+    prop = {**prop, "status": status,
+            "decision": {**decision, "settings_snapshot": params_snapshot(prop["stain"], project)}}
     _write(Path(project), prop)
     return prop
+
+
+def _approval_payload(prop: Proposal, status: str, decision: dict[str, Any]) -> dict[str, Any]:
+    """İmzalanan içerik: gösterilen öneri (özet), verilen karar, kimin/ne zaman."""
+    return {"id": prop.get("id"), "shown": shown_hash(prop), "status": status,
+            **{k: decision.get(k) for k in ("by", "at", "run_id")}}
+
+
+def approval_verified(prop: Proposal) -> bool:
+    """Öneri UI'da onaylanmış ve o andan beri gösterilen içeriği değişmemiş mi (imza)."""
+    d = prop.get("decision")
+    return isinstance(d, dict) and verify(_approval_payload(prop, APPROVED, d), d.get("sig"))
 
 
 def latest_run_id(project: Path) -> str | None:

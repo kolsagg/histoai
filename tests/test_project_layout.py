@@ -94,7 +94,12 @@ def _deny(root: Path) -> list[str]:
 def test_project_gets_deny_rules(tmp_path: Path) -> None:
     proj = core.project_paths(tmp_path / "p")
     deny = _deny(proj.root)
-    assert all(r.startswith("Read(") for r in deny)
+    assert all(r.startswith(("Read(", "Edit(")) for r in deny)
+    # onay/varsayılan dosyaları ve izin dosyası ajanın dosya araçlarıyla yazılamaz; imza anahtarı okunamaz;
+    # aday koşu klasörü (kesit bazında sonuç) okunamaz
+    for rule in ("Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(~/.histoai/**)", "Edit(~/.histoai/**)",
+                 "Read(/.histoai/candidates/**)"):
+        assert rule in deny, rule
     for name in (v for k, v in core.PROJECT_SUBDIRS.items() if k != "models"):
         assert any(name in r for r in deny), name
     assert any(r.endswith(".lif)") for r in deny) and any(r.endswith(".ome.tif)") for r in deny)

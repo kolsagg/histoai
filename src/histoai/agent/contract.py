@@ -63,6 +63,21 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
                               "`histoai eval split`."),
     "split_not_found": (ExitCode.NOT_FOUND, "No frozen animal split in this project.",
                         "Run `histoai eval split` once before `histoai eval gate`."),
+    "proposal_not_found": (ExitCode.NOT_FOUND, "No proposal with this id in the project.",
+                           "Run `histoai proposals --json` to see the proposal ids."),
+    "proposal_not_approved": (ExitCode.AWAITING_APPROVAL, "Only a proposal approved in the UI and not yet run "
+                              "through the gate can be run as a candidate.",
+                              "Check its status with `histoai proposals --json`; ask the researcher to approve "
+                              "pending proposals in the UI. A gated proposal is not run again: propose anew."),
+    "approval_invalid": (ExitCode.AWAITING_APPROVAL, "The approval of this proposal could not be verified "
+                         "(the proposal file was changed or the approval was not given in the UI).",
+                         "Do not edit files under .histoai/; ask the researcher to review the proposal in the UI."),
+    "defaults_invalid": (ExitCode.BAD_ARGS, "The project default settings file (.histoai/defaults.json) was "
+                         "changed outside histoai or its signature key is missing.",
+                         "Ask the researcher to restore the file or remove it to return to the plugin defaults."),
+    "candidate_run_failed": (ExitCode.UNEXPECTED, "The candidate or current analysis run failed.",
+                             "Ask the researcher to check the run logs under .histoai/candidates/ and the sample "
+                             "sheet (sample_sheet.csv in the project folder)."),
 }
 PARAMS: dict[str, re.Pattern[str]] = {
     "kind": re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}"),  # istisna sınıfı adı

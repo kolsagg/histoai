@@ -276,6 +276,15 @@ def analyze(
                         live, live_every)
         typer.echo(f"next: histoai aggregate {' '.join(str(out_dir / st) for st in stains)} --out {out_dir / 'aggregate'}")
         return
+    from histoai.agent.contract import AgentError
+    from histoai.proposals.defaults import project_defaults
+    from histoai.ui.core import merge
+
+    try:  # proje varsayılanları (kapıdan geçen öneriler, numune listesinin klasöründe) --params'ın altında
+        p = merge(project_defaults(sheet.parent, stain), p)
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(2) from e
     if backend:
         p.setdefault("segmentation", {})["backend"] = backend
     from histoai.plugins import get_plugin
@@ -763,6 +772,34 @@ def eval_gate(
     typer.echo(f"old approved sets: {old['n_sets']} ({old['n_checked']} checked, {old['n_worse']} worse)")
     if out["more_animals"] is not None:
         typer.echo(f"need about {out['more_animals']} more animals (~{out['more_sections']} sections) measured by hand")
+    raise typer.Exit(int(code))
+
+
+# --------------------------------------------------------------------------- aday koşu ve kapı (#10)
+@app.command("proposal-run")
+def proposal_run(
+    proposal_id: Annotated[str, typer.Argument(help="Proposal id (see `histoai proposals`)")],
+    path: Annotated[Path, typer.Option(help="Project folder")] = Path("."),
+    json_out: JsonOpt = False,
+) -> None:
+    """Run a proposal approved in the UI as a candidate on the frozen test animals and put it through the
+    eval gate. geçti (exit 0): it becomes the project default; kaldı / veri yetmiyor (exit 4): the default
+    stays and the proposal is marked kapıda kaldı. Pending or unverifiable approvals are refused (exit 5)."""
+    from histoai.agent import AgentError, run_json
+    from histoai.proposals.candidate import run_proposal
+
+    def go() -> tuple:
+        summary, code = run_proposal(path, proposal_id)
+        return summary, None, code
+
+    if json_out:
+        run_json("proposal-run", go)
+    try:
+        s, _, code = go()
+    except AgentError as e:
+        typer.echo(f"{e.message} {e.suggestion}", err=True)
+        raise typer.Exit(int(e.exit_code)) from e
+    typer.echo(f"{s['proposal_id']}: {s['status']} (gate {s['decision']}: {', '.join(s['reasons'])})")
     raise typer.Exit(int(code))
 
 

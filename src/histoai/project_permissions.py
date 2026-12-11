@@ -1,4 +1,4 @@
-"""Proje klasorune Claude Code okuma yasagi (.claude/settings.json permissions.deny) yazar."""
+"""Proje klasorune Claude Code okuma/yazma yasagi (.claude/settings.json permissions.deny) yazar."""
 
 from __future__ import annotations
 
@@ -15,6 +15,11 @@ def deny_rules(folders: Iterable[str]) -> list[str]:
     rules += ["Read(//**/*.zarr)", "Read(//**/*.zarr/**)"]
     # "/klasor/**" ayar dosyasinin bulundugu proje kokune gore cozulur
     rules += [f"Read(/{f}/**)" for f in folders]
+    # Öneri onayı ve proje varsayılanı (.histoai/) ile bu izin dosyası ajanın dosya araçlarıyla yazılamaz;
+    # onay imza anahtarı (~/.histoai/, proposals/approval.py ile aynı) okunamaz/yazılamaz; aday koşular
+    # kesit bazında sonuç tutar. shortcut: kabuk/Python çalıştıran ajanı durdurmaz, gerekirse ayrı OS kullanıcısı
+    rules += ["Edit(/.histoai/**)", "Edit(/.claude/**)", "Read(/.histoai/candidates/**)",
+              "Read(~/.histoai/**)", "Edit(~/.histoai/**)"]
     return rules
 
 

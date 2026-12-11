@@ -16,6 +16,14 @@ from histoai.cli import app
 from histoai.proposals import create_proposal, decide, list_proposals, shown_hash
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _approval_key(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    # UI onayı imzalanır; testler gerçek ~/.histoai anahtarına dokunmaz
+    monkeypatch.setenv("HISTOAI_APPROVAL_KEY", str(tmp_path_factory.mktemp("key") / "approval.key"))
+
+
 SET = ["--set", "segmentation.threshold_scale=1.2", "--rationale", "Membranlar fazla bolunuyor",
        "--expected", "Daha az bolunme"]
 
