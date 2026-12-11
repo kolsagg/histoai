@@ -37,3 +37,6 @@ An entry without `kontrol:` is only documentation. Commands run from the project
 - `histoai explain` (src/histoai/agent/explain.py) -> koşu kaydı `_runs/analyze_run_*.json` `parameters.plugin_params` (core/engine.py) ve model kaydı `best.json` (hitl/registry.py `BEST_FILE`); kayıt biçimi değişirse ayar ve model ajana sessizce eksik gider
   kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_explain.py tests/test_model_best.py
   bozuksa: explain.py `_flatten` girdisini motorun yazdığı yeni kayıt şekline çek; testi değiştirme
+- Skill komut listesi (`.claude/skills/histoai/SKILL.md` içindeki `histoai ...` komutları) -> CLI komutları (src/histoai/cli.py, agent komutları); komut yeniden adlandırılır ya da silinirse skill ajana var olmayan komutu öğretir
+  kontrol: PYTHONPATH=src "$(ls .venv/Scripts/python.exe .venv/bin/python 2>/dev/null | head -1)" -m pytest -q -p no:cacheprovider tests/test_skill_commands.py
+  bozuksa: SKILL.md komut listesini yeni komut adlarına çek (değişiklik öneri + kapı + onay yolundan geçer); testi değiştirme
