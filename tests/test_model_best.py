@@ -33,10 +33,7 @@ def test_passed_gate_advances_best(reg: ModelRegistry) -> None:
     assert reg.resolve("wga_ib4/heart/best").version == "v002"
 
 
-def test_default_resolves_to_best_else_latest(reg: ModelRegistry, caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level("INFO", logger="histoai.hitl.registry"):
-        assert reg.resolve("wga_ib4/heart/default").version == "v003"
-    assert "falls back to latest" in caplog.text
+def test_default_resolves_to_best(reg: ModelRegistry) -> None:
     reg.advance_best("wga_ib4/heart/v002", "geçti")
     assert reg.resolve("wga_ib4/heart/default").version == "v002"
     assert is_registry_ref("registry:wga_ib4/heart/default")
@@ -45,3 +42,30 @@ def test_default_resolves_to_best_else_latest(reg: ModelRegistry, caplog: pytest
 def test_best_without_any_passed_model_is_an_error(reg: ModelRegistry) -> None:
     with pytest.raises(KeyError):
         reg.resolve("wga_ib4/heart/best")
+
+
+def test_default_without_best_is_an_error_never_latest(reg: ModelRegistry) -> None:
+    with pytest.raises(KeyError):
+        reg.resolve("wga_ib4/heart/default")
+
+
+def test_resolve_model_default_falls_back_to_builtin(reg: ModelRegistry) -> None:
+    from histoai.hitl.cellpose_backend import resolve_model
+
+    r = resolve_model("wga_ib4/heart/default", reg)
+    assert (r.kind, r.pretrained) == ("builtin", "cyto3")
+    reg.advance_best("wga_ib4/heart/v002", "geçti")
+    r = resolve_model("wga_ib4/heart/default", reg)
+    assert r.kind == "registry" and r.version.version == "v002"
+
+
+def test_cellpose_params_default_to_best_pinned(reg: ModelRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    from histoai.hitl.registry import ENV_MODELS_DIR
+    from histoai.plugins.wga_ib4.params import WgaSegmentationParams
+
+    monkeypatch.setenv(ENV_MODELS_DIR, str(reg.root))
+    assert WgaSegmentationParams(backend="cellpose").cellpose_model == "cyto3"  # kapıdan geçen yok
+    reg.advance_best("wga_ib4/heart/v002", "geçti")
+    assert WgaSegmentationParams(backend="cellpose").cellpose_model == "wga_ib4/heart/v002"
+    assert WgaSegmentationParams(backend="cellpose", cellpose_model="cyto2").cellpose_model == "cyto2"
+    assert WgaSegmentationParams().cellpose_model is None  # klasik arka uç
