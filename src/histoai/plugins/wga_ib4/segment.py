@@ -293,7 +293,7 @@ class CellposeCardiomyocyteSegmenter:
 
         self.p, self.px, self.c, self.device = p, pixel_um, wga_index, device
         try:
-            self.resolved = cb.resolve_model(p.cellpose_model)
+            self.resolved = cb.resolve_model(p.cellpose_model or cb.FALLBACK_MODEL)
             self.model = cb.load_model(self.resolved, device)
         except cb.CellposeUnavailable as e:
             raise PluginError(str(e)) from e

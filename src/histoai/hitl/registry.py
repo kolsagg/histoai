@@ -5,7 +5,7 @@ fingerprint, metrics, base model, device, package versions). Versions are ``v001
 ... and are never overwritten, so a run snapshot that names ``wga_ib4/heart/v003`` stays
 reproducible. Refer to a model as ``<stain>/<organ>/<version>`` or ``<stain>/<organ>/latest``
 (highest version), ``.../best`` (last one that passed the eval gate, ``best.json``) or
-``.../default`` (``best``; ``latest`` while no model has passed the gate yet).
+``.../default`` (``best``; ``KeyError`` while no model has passed the gate yet, callers fall back to a built-in).
 """
 
 from __future__ import annotations
@@ -162,10 +162,7 @@ class ModelRegistry:
         if version in {"best", "default"}:
             if (b := self.best(stain, organ)) is not None:
                 return b
-            if version == "best":
-                raise KeyError(f"{ref}: no model has passed the eval gate yet")
-            log.info("%s/%s: no model has passed the eval gate yet, default falls back to latest", stain, organ)
-            return versions[-1]
+            raise KeyError(f"{ref}: no model has passed the eval gate yet")
         for mv in versions:
             if mv.version == version:
                 return mv

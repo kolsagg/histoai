@@ -24,12 +24,24 @@ class WgaSegmentationParams(_Strict):
     h_maxima_um: float = Field(1.5, gt=0, description="Watershed seed depth; larger = fewer splits")
     speck_um2: float = Field(4.0, ge=0, description="Membrane-mask blobs below this are ignored")
     min_object_um2: float = Field(10.0, ge=0, description="Drop segmentation fragments below this")
-    cellpose_model: str = Field(
-        "cyto3", description="Built-in Cellpose model, registry reference (wga_ib4/heart/v001, "
-        "wga_ib4/heart/latest; see `histoai hitl models`) or a weights file")
+    cellpose_model: str | None = Field(
+        None, description="Built-in Cellpose model, registry reference (wga_ib4/heart/v001, "
+        "wga_ib4/heart/latest; see `histoai hitl models`) or a weights file. Unset with backend "
+        "cellpose: the gate-approved registry `best` (pinned version), else the built-in cyto3")
     cellpose_diameter_um: float = Field(18.0, gt=0)
     cellpose_flow_threshold: float = 0.4
     cellpose_cellprob_threshold: float = 0.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_model_is_best(cls, data: Any) -> Any:
+        """Cellpose seçili ve model verilmemişse kayıttaki kapıdan geçmiş ``best`` sürüm seçilir;
+        koşu kaydına gerçekte kullanılan model yazılsın diye burada somutlaştırılır."""
+        if isinstance(data, dict) and data.get("backend") == "cellpose" and data.get("cellpose_model") is None:
+            from histoai.hitl.cellpose_backend import default_model_spec
+
+            return {**data, "cellpose_model": default_model_spec("wga_ib4", "heart")}
+        return data
 
 
 class CardiomyocyteFilters(_Strict):
