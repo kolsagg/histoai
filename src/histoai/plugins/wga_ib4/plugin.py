@@ -320,6 +320,8 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
             nres = run_tiled(img, ndet, grid, measure=measure_blobs(px, idx["DAPI"]),
                              on_tile=self.tile_hook("nuclei (DAPI)", grid, paint=False), skip=skip)
             nuclei = nres.objects
+            if not len(cells):  # hucre yok: cekirdekler siniflanamaz, bos sonuc (F7)
+                nuclei = nuclei.iloc[0:0]
             if len(nuclei):
                 nuclei = nuclei[(nuclei["area_um2"] >= p.dapi.min_area_um2)
                                 & (nuclei["area_um2"] <= p.dapi.max_area_um2)].copy()
@@ -346,8 +348,9 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
                                                     ["cardiomyocyte", "endothelial"], default="interstitial")
             mn = nuclei[nuclei["myocyte_nucleus"]] if len(nuclei) else nuclei
             per_cell = mn.groupby("cell_label").size() if len(mn) else pd.Series(dtype=int)
-            cells["n_nuclei"] = cells["label"].map(per_cell).fillna(0).astype(int)
-            acc = cells[cells["accepted"]]
+            if len(cells):
+                cells["n_nuclei"] = cells["label"].map(per_cell).fillna(0).astype(int)
+            acc = cells[cells["accepted"]] if len(cells) else cells
             dapi_summary.update({
                 "dapi_threshold": ndet.threshold,
                 "n_nuclei_in_roi": int(nuclei["in_roi"].sum()) if len(nuclei) else 0,
@@ -415,6 +418,7 @@ class WgaIb4Analyzer(BaseStainAnalyzer):
         summary: dict[str, Any] = {
             "pixel_size_um": px, "calibration_source": info.pixel_size.source,
             "image_area_mm2": h * w * px * px / 1e6,
+            "empty_section": not len(cells),
             "n_objects": int(len(cells)), "n_cm_accepted": int(len(acc)),
             "n_rejected_shape": int((cells["shape_rejected"] & ~cells["accepted"]).sum()) if len(cells) else 0,
             **{f"n_rejected_{k}": int(reasons.get(k, 0)) for k in RULES},
