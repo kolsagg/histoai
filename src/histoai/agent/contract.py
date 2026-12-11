@@ -42,6 +42,10 @@ ERRORS: dict[str, tuple[ExitCode, str, str]] = {
                    "Ask the researcher to check 01_analysis/agent.log or rerun the command without --json locally."),
     "bad_args": (ExitCode.BAD_ARGS, "Invalid command-line arguments.",
                  "Run `histoai <command> --help` to see the valid arguments and options."),
+    "invalid_proposal": (ExitCode.BAD_ARGS, "Invalid proposal (unknown stain, unknown setting key, invalid value, "
+                         "empty diff or text too long).",
+                         "Use dotted keys of the stain's parameter model and values it accepts; texts up to 1000 characters."),
+    "project_not_found": (ExitCode.NOT_FOUND, "Project folder not found.", "Pass an existing project folder."),
 }
 PARAMS: dict[str, re.Pattern[str]] = {
     "kind": re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}"),  # istisna sınıfı adı
@@ -72,13 +76,14 @@ def envelope(command: str, summary: dict[str, Any] | None = None, *, run_id: str
                        "error": error.as_dict() if error else None})
 
 
-def run_json(command: str, fn: Callable[[], dict[str, Any] | tuple[dict[str, Any], str | None]]) -> NoReturn:
+def run_json(command: str, fn: Callable[[], dict[str, Any] | tuple]) -> NoReturn:
     """``fn``i çalıştırır, sonucu ya da hatayı zarf olarak stdout'a yazar ve sabit kodla çıkar.
-    ``fn`` özet ya da (özet, run_id) döndürür."""
+    ``fn`` özet, (özet, run_id) ya da (özet, run_id, çıkış kodu) döndürür (başarılı ama onay bekleyen
+    komut 5 verir)."""
     try:
         out = fn()
-        summary, run_id = out if isinstance(out, tuple) else (out, None)
-        text, code = envelope(command, summary, run_id=run_id), ExitCode.OK
+        summary, run_id, *rest = out if isinstance(out, tuple) else (out, None)
+        text, code = envelope(command, summary, run_id=run_id), (rest[0] if rest else ExitCode.OK)
     except AgentError as e:
         text, code = envelope(command, error=e), e.exit_code
     except Exception as e:  # noqa: BLE001 - ajana yalnız istisna türü gider, metin (yol/ad içerebilir) gitmez
