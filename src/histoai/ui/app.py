@@ -650,6 +650,13 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
         st.info("Select a project folder first.")
     else:
         items = prop_store.list_proposals(P.root)
+        from histoai.proposals.defaults import load_defaults
+
+        try:  # kapı sonuçları (#10): imzalı proje varsayılanı dosyasının kaydı
+            gate_log = {e.get("proposal_id"): e for e in load_defaults(P.root)["log"]}
+        except Exception as e:  # noqa: BLE001 - bozuk/imzasız dosya: analiz de durur, burada uyarılır
+            gate_log = {}
+            st.error(str(getattr(e, "message", e)))
         if not items:
             st.caption("No proposals yet. The agent proposes with `histoai propose`; nothing changes until you approve.")
         for it in reversed(items):
@@ -667,6 +674,13 @@ with st.expander("Agent proposals (setting changes awaiting your approval)", exp
                                args=(str(P.root), it["id"], ok, prop_store.shown_hash(it)), **WIDE)
             elif isinstance(it.get("decision"), dict):
                 st.text(f"Decided {it['decision'].get('at')} | run {it['decision'].get('run_id') or '-'}")
+                if it["status"] == "onaylandı":
+                    st.caption(f"Approved. The agent can now run it as a candidate: `histoai proposal-run {it['id']}`.")
+            if g := gate_log.get(it.get("id")):
+                st.text(f"Gate: {g.get('decision')} ({', '.join(g.get('reasons') or [])}) | "
+                        + ("now the project default" if g.get("applied") else "default unchanged"))
+                if g.get("measurements"):
+                    st.dataframe(g["measurements"], hide_index=True, **WIDE)
             st.divider()
 
 # ================================================================== ROI classifier accuracy (#19)

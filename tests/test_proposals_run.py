@@ -200,3 +200,22 @@ def test_real_analysis_uses_project_defaults_and_candidate_diff(tmp_path: Path) 
     assert used("candidate")["segmentation"]["threshold_scale"] == 1.3
     assert used("candidate")["capillaries"]["threshold_scale"] == 0.9 != used("current")["capillaries"]["threshold_scale"]
     assert (out / "candidate" / "sections.csv").is_file()
+
+
+def test_ui_shows_gate_result_per_proposal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    _project(tmp_path, monkeypatch, BETTER)
+    passed = _approved(tmp_path)
+    assert _run(tmp_path, passed).exit_code == 0
+    pending = create_proposal(tmp_path, "wga_ib4", {"capillaries.threshold_scale": 0.9}, "r", "")
+    at = AppTest.from_file(str(Path(__file__).parents[1] / "src" / "histoai" / "ui" / "app.py"), default_timeout=180)
+    at.session_state["project"] = str(tmp_path)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    texts = [t.value for t in at.text]
+    gate = [t for t in texts if t.startswith("Gate:")]
+    assert len(gate) == 1 and "geçti" in gate[0] and "now the project default" in gate[0]
+    assert any(passed in t and "kapıdan geçti" in t for t in texts)
+    assert any(pending["id"] in t and "bekliyor" in t for t in texts)
