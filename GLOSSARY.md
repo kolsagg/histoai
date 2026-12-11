@@ -46,7 +46,7 @@ Arkadaşın elle ölçtüğü doğru değerler; programın çıktısıyla karş�
 _Avoid_: altın standart, etiket
 
 **Anonim kesit kodu (`kesit-NN`)**:
-Ajana bir kesitten söz edilmesi gerektiğinde gerçek ad yerine giden kod; NN, kesitin o koşudaki sırasıdır (1'den başlar). Kodun gerçek kesitle eşleşmesi yalnız yerelde, arayüzde görülür.
+Ajana bir kesitten söz edilmesi gerektiğinde gerçek ad yerine giden kod; NN, projenin numune listesindeki sıralı benzersiz (hayvan, kesit) çiftlerinde kesitin sırasıdır (1'den başlar); status, suggest ve eval raporu aynı kesite aynı kodu verir. Numune listesi yoksa program tablosundan numaralanır. Kodun gerçek kesitle eşleşmesi yalnız yerelde, arayüzde görülür.
 _Avoid_: kesit adı, numune kodu
 
 **Bland-Altman (sapma)**:
