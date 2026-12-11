@@ -132,6 +132,15 @@ class ROIMemory:
             encoding="utf-8",
         )
 
+    def _safe_thumb_path(self, tile_id: str) -> Path:
+        # Karo kimligi dosya adi olur: izinli karakter listesi + cozulmus yolun thumbs_dir icinde kalmasi sart
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(tile_id)):
+            raise ValueError(f"Gecersiz karo kimligi (yalniz harf, rakam, . _ - izinli): {tile_id!r}")
+        path = (self.thumbs_dir / f"{tile_id}.png").resolve()
+        if not path.is_relative_to(self.thumbs_dir.resolve()):
+            raise ValueError(f"Karo kimligi thumbs klasorunun disina cikiyor: {tile_id!r}")
+        return path
+
     def add_feedback(
         self,
         tile_id: str,
@@ -141,7 +150,7 @@ class ROIMemory:
         rgb_tile: np.ndarray,
     ) -> MemoryEntry:
         feat = extract_tile_features(rgb_tile)
-        thumb_path = self.thumbs_dir / f"{tile_id}.png"
+        thumb_path = self._safe_thumb_path(tile_id)
         arr = (np.clip(rgb_tile, 0, 1) * 255).astype(np.uint8) if rgb_tile.max() <= 1.0 else rgb_tile.astype(np.uint8)
         Image.fromarray(arr).resize((224, 224), Image.Resampling.BILINEAR).save(thumb_path)
 
