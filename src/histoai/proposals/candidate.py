@@ -72,12 +72,31 @@ def run_analysis(project: Path, stain: str, out: Path, params: dict[str, Any] | 
     return out
 
 
-def _advance_models(project: Path, changes: dict[str, dict[str, Any]]) -> None:
-    """Kapıdan geçen farktaki kayıtlı model sürümünü ``best`` yapar (yalnız bu yol ilerletir)."""
-    from histoai.hitl.registry import ModelRegistry, default_models_dir, is_registry_ref
+def _registry(project: Path):  # noqa: ANN202 - hitl.registry yalnız gerektiğinde yüklenir
+    from histoai.hitl.registry import ModelRegistry, default_models_dir
 
     # analiz alt süreci cwd=project ile koşar: göreli model klasörü projeye göre
-    reg = ModelRegistry(project / default_models_dir())
+    return ModelRegistry(project / default_models_dir())
+
+
+def _pin_models(project: Path, changes: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Farktaki kayıtlı model ref'lerini koşudan önce sabit sürüme (stain/organ/vNNN) çevirir: aday o sürümle
+    koşar, ``best`` yalnız ona ilerler; ``latest`` arada yeni bir modele kayamaz."""
+    from histoai.hitl.registry import is_registry_ref
+
+    reg = _registry(project)
+    try:
+        return {k: {**c, "new": reg.resolve(c["new"]).ref}
+                if isinstance(c["new"], str) and is_registry_ref(c["new"]) else c for k, c in changes.items()}
+    except (KeyError, ValueError) as e:
+        raise AgentError("invalid_proposal") from e
+
+
+def _advance_models(project: Path, changes: dict[str, dict[str, Any]]) -> None:
+    """Kapıdan geçen farktaki (sabitlenmiş) kayıtlı model sürümünü ``best`` yapar (yalnız bu yol ilerletir)."""
+    from histoai.hitl.registry import is_registry_ref
+
+    reg = _registry(project)
     for change in changes.values():
         if isinstance(change["new"], str) and is_registry_ref(change["new"]):
             reg.advance_best(change["new"], "geçti")
@@ -107,6 +126,7 @@ def run_proposal(project: Path, proposal_id: str) -> tuple[dict[str, Any], ExitC
         raise AgentError("invalid_proposal")
     # old = projedeki şu anki varsayılan (öneri yazıldığından beri başka bir öneri geçmiş olabilir)
     stain, changes = _validated_diff(prop["stain"], {k: v["new"] for k, v in diff.items()}, project)
+    changes = _pin_models(project, changes)
     ProjectPaths(project).ensure()  # izin dosyası, kesit sonuçları yazılmadan önce
     test = list(load_split(project)["test"])
     work = candidates_dir(project, proposal_id)

@@ -252,3 +252,45 @@ def test_ui_shows_gate_result_per_proposal(tmp_path: Path, monkeypatch: pytest.M
     assert len(gate) == 1 and "geçti" in gate[0] and "now the project default" in gate[0]
     assert any(passed in t and "kapıdan geçti" in t for t in texts)
     assert any(pending["id"] in t and "bekliyor" in t for t in texts)
+
+
+def test_floating_model_ref_is_pinned_before_the_run_and_only_that_version_becomes_best(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # "latest" kapı koşusu sırasında yeni bir modele kayarsa kapıdan geçmemiş model best olmamalı (F2)
+    from histoai.hitl.registry import ModelRegistry
+
+    monkeypatch.setenv("HISTOAI_MODELS_DIR", str(tmp_path / "modeller"))
+    reg = ModelRegistry(tmp_path / "modeller")
+
+    def register(i: int) -> None:
+        (tmp_path / f"w{i}.bin").write_bytes(bytes([i]))
+        reg.register("wga_ib4", "heart", tmp_path / f"w{i}.bin", {}, move=False)
+
+    register(0)
+    register(1)
+    _, calls = _project(tmp_path, monkeypatch, BETTER)
+    fake_run = candidate.run_analysis
+
+    def run_then_register(project: Path, stain: str, out: Path, params: dict | None, animals: list[str]) -> Path:
+        if params:
+            register(2)  # aday koşarken yeni (kapıdan geçmemiş) model kaydedilir
+        return fake_run(project, stain, out, params, animals)
+
+    monkeypatch.setattr(candidate, "run_analysis", run_then_register)
+    p = create_proposal(tmp_path, "wga_ib4", {"segmentation.cellpose_model": "wga_ib4/heart/latest"}, "yeni model", "")
+    decide(tmp_path, p["id"], True, run_id=None, shown=shown_hash(p))
+    assert _run(tmp_path, p["id"]).exit_code == 0
+    assert calls[-1][1] == {"segmentation": {"cellpose_model": "wga_ib4/heart/v002"}}
+    assert reg.best("wga_ib4", "heart").version == "v002" and reg.resolve("wga_ib4/heart/latest").version == "v003"
+
+
+def test_advance_best_refuses_a_floating_ref(tmp_path: Path) -> None:
+    from histoai.hitl.registry import ModelRegistry
+
+    reg = ModelRegistry(tmp_path)
+    (tmp_path / "w.bin").write_bytes(b"0")
+    reg.register("wga_ib4", "heart", tmp_path / "w.bin", {}, move=False)
+    for ref in ("wga_ib4/heart/latest", "wga_ib4/heart/best", "wga_ib4/heart/default"):
+        with pytest.raises(ValueError, match="pinned"):
+            reg.advance_best(ref, "geçti")
+    assert reg.best("wga_ib4", "heart") is None
