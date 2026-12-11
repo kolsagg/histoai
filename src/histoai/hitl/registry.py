@@ -135,7 +135,9 @@ class ModelRegistry:
     def advance_best(self, ref: str, decision: str) -> bool:
         """``best`` işaretçisini ``ref`` sürümüne taşır; yalnız kapı kararı ``geçti`` ise. ``latest`` hep
         en yüksek sürümdür, kapıda kalan yeni model onu ilerletir ama ``best``i değil."""
-        if decision != "geçti":
+        from histoai.eval.gate import PASSED
+
+        if decision != PASSED:
             return False
         # kayan ref (latest/best/default) kapı koşusundan sonra başka sürüme kayabilir: yalnız sabit vNNN
         if not _VERSION.match(ref.removeprefix(REGISTRY_PREFIX).strip("/").split("/")[-1]):

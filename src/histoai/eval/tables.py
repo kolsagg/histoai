@@ -56,10 +56,15 @@ def load_manual(path: Path, mapping: Mapping | None = None) -> pd.DataFrame:
     return df.assign(value=value, measurement=df["measurement"].map({str(k): v for k, v in names.items()}))
 
 
+def runs_by_age(run_dirs: Iterable[Path]) -> list[Path]:
+    """Koşular eskiden yeniye (``sections.csv`` yazım zamanı); "en son yazılan koşu geçerli" kuralı tek yerde."""
+    return sorted((Path(d) for d in run_dirs), key=lambda d: (d / "sections.csv").stat().st_mtime)
+
+
 def load_program(run_dirs: Iterable[Path]) -> pd.DataFrame:
     """Koşuların ``sections.csv``inden ``animal_id, section_id, measurement, program``. Aynı kesit
     ve ölçüm birden çok koşuda varsa en son yazılan koşu geçerlidir."""
-    runs = sorted((Path(d) for d in run_dirs), key=lambda d: (d / "sections.csv").stat().st_mtime)
+    runs = runs_by_age(run_dirs)
     parts = []
     for d in runs:
         sec = pd.read_csv(d / "sections.csv", dtype={"animal_id": str, "section_id": str})

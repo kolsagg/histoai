@@ -15,7 +15,7 @@ import yaml
 
 from histoai.agent.contract import AgentError
 from histoai.eval.metrics import agreement
-from histoai.eval.tables import KEY, MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair
+from histoai.eval.tables import KEY, MANUAL_COLUMNS, MEASUREMENTS, ManualFormatError, load_manual, load_program, pair, runs_by_age
 
 MANUAL_NAME = "manual_measurements.csv"
 MAP_NAME = "columns.yaml"
@@ -51,6 +51,17 @@ def analysis_dir(root: Path, *runs: Path) -> Path:
     if not all(Path(r).expanduser().resolve().is_relative_to(out) for r in runs):
         raise AgentError("run_outside_analysis")
     return out
+
+
+def project_runs(root: Path) -> tuple[list[Path], Path]:
+    """``01_analysis`` altındaki koşular eskiden yeniye (sonuncu = geçerli koşu) ve ``05_manual``; koşu yoksa
+    ``not_found``. compare, suggest ve points aynı açılışı kullanır."""
+    from histoai.aggregate.export import find_analysis_runs
+
+    runs = find_analysis_runs(analysis_dir(root))
+    if not runs:
+        raise AgentError("not_found")
+    return runs_by_age(runs), _project(root)[1]
 
 
 def write_template(root: Path) -> dict[str, Any]:
@@ -95,23 +106,17 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
     Ayrım (``eval split``) varsa yalnız ayarlama hayvanları kullanılır (``scope``: tune/all). ``MIN_ANIMALS``
     altındaki ölçümün sayıları verilmez, ``status`` "veri yetmiyor" olur. Dönen sözlüğün ``tables`` dışındaki
     alanları ajana gidebilir."""
-    from histoai.aggregate.export import find_analysis_runs
-    from histoai.eval.gate import MIN_ANIMALS
-    from histoai.eval.split import SPLIT_NAME
-    from histoai.eval.suggest import _excluded_animals
+    from histoai.eval.gate import INSUFFICIENT, MIN_ANIMALS
+    from histoai.eval.split import SPLIT_NAME, excluded_animals
 
-    runs = find_analysis_runs(analysis_dir(root))
-    if not runs:
-        raise AgentError("not_found")
-    _, manual_dir = _project(root)
+    runs, manual_dir = project_runs(root)
     man = read_manual(root, manual, column_map)
     # yalnız en son tek koşu: koşulardan kesit kesit karışım, eksik kesitli iki çağrıyı tam gösterebilir (B1)
-    latest = max(runs, key=lambda d: (d / "sections.csv").stat().st_mtime)
-    paired, unused = pair(load_program([latest]), man)
+    paired, unused = pair(load_program(runs[-1:]), man)
     if paired.empty:
         raise AgentError("eval_no_match")
     # test hayvanları ayar aramasına hiç girmez (yerel tablolara da)
-    skip = _excluded_animals(manual_dir, set(man["animal_id"]))
+    skip = excluded_animals(root, set(man["animal_id"]))
     paired = paired[~paired["animal_id"].isin(skip)]
     # uygun kesitler elle ölçüm tablosundan gelir (program tarafını ajan seçebilir)
     eligible = (man[~man["animal_id"].isin(skip)].dropna(subset=["measurement"]).drop_duplicates(KEY)
@@ -127,7 +132,7 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
             else {**{k: r[k] for k in ("measurement", "n_sections", "n_animals")},
                   "n_sections_eligible": int(eligible.loc[r["measurement"], "n"])} for r in rows]
     ok = bool(rows) and all("percent_error" in r for r in rows)
-    return {"status": "ok" if ok else "veri yetmiyor", "scope": "tune" if (manual_dir / SPLIT_NAME).is_file()
+    return {"status": "ok" if ok else INSUFFICIENT, "scope": "tune" if (manual_dir / SPLIT_NAME).is_file()
             else "all", "min_animals": MIN_ANIMALS, "measurements": rows, "manual_rows_unused": unused,
             "tables": [manual_dir / SECTIONS_OUT, manual_dir / METRICS_OUT]}
 
