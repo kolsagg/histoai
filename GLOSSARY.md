@@ -14,8 +14,16 @@ Kapiller sayısının ilgili doku alanına (mm²) bölünmesi. IB4 ile boyanan k
 _Avoid_: kapiller sayısı (sayı yoğunluk değildir)
 
 **Kapiller:CM oranı**:
-Aynı alandaki kapiller sayısının kardiyomiyosit profili sayısına oranı.
+Aynı alandaki kapiller sayısının kardiyomiyosit profili sayısına oranı. Paydada yalnız şekil filtrelerinden geçen profiller vardır; her kapiller kenarı 2 µm içindeki profillere eşit paylaşılır ve paya yalnız bu profillere düşen kısım girer.
 _Avoid_: kapiller/miyosit oranı
+
+**Kapiller teması (2 µm kuralı)**:
+Bir kapiller bir kardiyomiyosite ancak ikisinin kenarları arası en fazla 2 µm ise aittir (HeartJ).
+_Avoid_: komşu kapiller, en yakın kapiller
+
+**Büyük damar**:
+Çapı 14 µm'yi aşan damar (arteriyol, venül); kapiller sayılmaz. Çap, açık lümen de dolu sayılarak ölçülür (Q-VAT ayrımı).
+_Avoid_: büyük kapiller
 
 **Kesit (section)**:
 Bir hayvanın bir organından alınmış tek doku kesiti; analizin ve örnek tablosunun satır birimi.
