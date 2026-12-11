@@ -68,6 +68,41 @@ def capillaries_in_cm_interior(cm_labels, caps: pd.DataFrame, accepted_ids: np.n
     return np.isin(lab, accepted_ids) & (lab > 0)
 
 
+def capillary_cm_contacts(cm_labels, caps: pd.DataFrame, cell_ids: np.ndarray,  # noqa: ANN001
+                          max_gap_um: float, px: float, tile_px: int = 2048) -> tuple[np.ndarray, np.ndarray]:
+    """(en yakın ``cell_ids`` hücresinin etiketi ya da 0, kenar-kenar boşluk µm) her kapiller için.
+
+    HeartJ kuralı: kapiller bir hücreye ancak kenarı hücre maskesine en fazla ``max_gap_um``
+    uzaksa aittir. Boşluk = merkezden en yakın hücre pikseline uzaklık - eşdeğer yarıçap
+    (``area_um2``); hücre içinde merkezlenen kapillerde negatif. Bir karo tek seferde okunur."""
+    n = len(caps)
+    cell, gap = np.zeros(n, np.int64), np.full(n, np.nan)
+    if not n or not len(cell_ids):
+        return cell, gap
+    h, w = cm_labels.shape
+    ys, xs = caps["centroid_y_px"].to_numpy(), caps["centroid_x_px"].to_numpy()
+    yi, xi = np.clip(np.round(ys).astype(int), 0, h - 1), np.clip(np.round(xs).astype(int), 0, w - 1)
+    r_um = np.sqrt(caps["area_um2"].to_numpy(float) / math.pi)
+    halo = int(math.ceil((max_gap_um + float(r_um.max())) / px)) + 2
+    for tile in TileGrid((h, w), tile_px, halo):
+        cy0, cy1, cx0, cx1 = tile.core
+        sel = np.flatnonzero((yi >= cy0) & (yi < cy1) & (xi >= cx0) & (xi < cx1))
+        if not len(sel):
+            continue
+        ry0, ry1, rx0, rx1 = tile.read
+        lab = np.asarray(cm_labels[ry0:ry1, rx0:rx1])
+        ours = np.isin(lab, cell_ids) & (lab > 0)
+        if not ours.any():
+            continue
+        dist, (iy, ix) = ndi.distance_transform_edt(~ours, return_indices=True)
+        py, pxx = yi[sel] - ry0, xi[sel] - rx0
+        g = dist[py, pxx] * px - r_um[sel]
+        near = g <= max_gap_um
+        gap[sel] = g
+        cell[sel] = np.where(near, lab[iy[py, pxx], ix[py, pxx]], 0)
+    return cell, gap
+
+
 def match_nuclei_to_capillaries(nuclei: pd.DataFrame, caps: pd.DataFrame, max_dist_um: float,
                                 px: float) -> tuple[np.ndarray, np.ndarray]:
     """(capillary label or 0, distance in µm or NaN) of the nearest kept capillary centre
