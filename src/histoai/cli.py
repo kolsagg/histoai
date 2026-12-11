@@ -715,22 +715,32 @@ def eval_compare(
 ) -> None:
     """Program vs manual per measurement: bias, 95% limits of agreement (Bland-Altman), Lin CCC, percent
     error, n. Full per-section tables go to 05_manual/compare_sections.csv and compare_metrics.csv."""
-    from histoai.agent import AgentError, run_json
+    from histoai.agent import AgentError, ExitCode, run_json
     from histoai.eval.project import compare_project
 
-    if json_out:
-        run_json("eval compare", lambda: compare_project(path, manual, column_map))
-    try:
+    def run():  # noqa: ANN202
         out = compare_project(path, manual, column_map)
+        return out, None, ExitCode.OK if out["status"] == "ok" else ExitCode.GATE_FAILED
+
+    if json_out:
+        run_json("eval compare", run)
+    try:
+        out, _, code = run()
     except AgentError as e:
         typer.echo(f"{e.message} {e.suggestion}", err=True)
         raise typer.Exit(int(e.exit_code)) from e
+    if out["scope"] == "tune":
+        typer.echo("tuning animals only (test animals are left out)")
     for r in out["measurements"]:
+        if "percent_error" not in r:
+            typer.echo(f"{r['measurement']}: veri yetmiyor ({r['n_animals']} animals < {out['min_animals']})")
+            continue
         f = {k: "n/a" if v is None else f"{v:.4g}" for k, v in r.items() if isinstance(v, float | None)}
         typer.echo(f"{r['measurement']}: n={r['n_sections']} sections / {r['n_animals']} animals  bias={f['bias']}  "
                    f"LoA=[{f['loa_low']}, {f['loa_high']}]  CCC={f['ccc']}  r={f['pearson_r']}  "
                    f"error={f['percent_error']}%  ({r['direction']})")
     typer.echo(f"{out['manual_rows_unused']} manual rows unmatched; tables: {', '.join(map(str, out['tables']))}")
+    raise typer.Exit(int(code))
 
 
 @eval_app.command("split")

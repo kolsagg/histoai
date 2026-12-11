@@ -79,8 +79,13 @@ def read_manual(root: Path, manual: Path | None = None, column_map: Path | None 
 
 def compare_project(root: Path, manual: Path | None = None, column_map: Path | None = None) -> dict[str, Any]:
     """Programın kesit tablosunu elle ölçümle karşılaştırır, tam tabloları ``05_manual``e yazar.
-    Dönen sözlüğün ``measurements`` ve ``manual_rows_unused`` alanları ajana gidebilir."""
+    Ayrım (``eval split``) varsa yalnız ayarlama hayvanları kullanılır (``scope``: tune/all). ``MIN_ANIMALS``
+    altındaki ölçümün sayıları verilmez, ``status`` "veri yetmiyor" olur. Dönen sözlüğün ``tables`` dışındaki
+    alanları ajana gidebilir."""
     from histoai.aggregate.export import find_analysis_runs
+    from histoai.eval.gate import MIN_ANIMALS
+    from histoai.eval.split import SPLIT_NAME
+    from histoai.eval.suggest import _excluded_animals
 
     runs = find_analysis_runs(Path(root))
     if not runs:
@@ -89,10 +94,17 @@ def compare_project(root: Path, manual: Path | None = None, column_map: Path | N
     paired, unused = pair(load_program(runs), read_manual(root, manual, column_map))
     if paired.empty:
         raise AgentError("eval_no_match")
+    # test hayvanları ayar aramasına hiç girmez (yerel tablolara da)
+    paired = paired[~paired["animal_id"].isin(_excluded_animals(manual_dir, set(paired["animal_id"])))]
     metrics = agreement(paired)
     paired.assign(difference=paired["program"] - paired["manual"]).to_csv(manual_dir / SECTIONS_OUT, index=False)
     metrics.to_csv(manual_dir / METRICS_OUT, index=False)
     rows = [{k: _finite(v) for k, v in r.items()} for r in metrics.to_dict("records")]
-    return {"measurements": rows, "manual_rows_unused": unused, "tables": [manual_dir / SECTIONS_OUT,
-                                                                           manual_dir / METRICS_OUT]}
+    # az hayvanda toplam tek hayvanın/kesitin değerine yaklaşır: sayılar ajana gitmez (B1)
+    rows = [r if r["n_animals"] >= MIN_ANIMALS else {k: r[k] for k in ("measurement", "n_sections", "n_animals")}
+            for r in rows]
+    ok = bool(rows) and all(r["n_animals"] >= MIN_ANIMALS for r in rows)
+    return {"status": "ok" if ok else "veri yetmiyor", "scope": "tune" if (manual_dir / SPLIT_NAME).is_file()
+            else "all", "min_animals": MIN_ANIMALS, "measurements": rows, "manual_rows_unused": unused,
+            "tables": [manual_dir / SECTIONS_OUT, manual_dir / METRICS_OUT]}
 

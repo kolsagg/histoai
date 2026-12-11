@@ -55,6 +55,10 @@ VIEWS: dict[str, dict[str, Any]] = {
             "direction": frozenset({"over", "under", "none"}),
         }],
         "manual_rows_unused": int,
+        # ayrım varsa yalnız ayarlama hayvanları; MIN_ANIMALS altında ölçüm sayıları verilmez
+        "status": frozenset({"ok", "veri yetmiyor"}),
+        "scope": frozenset({"tune", "all"}),
+        "min_animals": int,
     },
     "propose": {"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "changed_keys": [SETTING_KEY]},
     "proposals": {"proposals": [{"proposal_id": PROPOSAL_ID, "status": PROPOSAL_STATUS, "stain": PLUGIN_KEY,
