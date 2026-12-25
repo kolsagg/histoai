@@ -27,7 +27,9 @@ pip install -e ".[lif,dev]"       # core + Leica readers (bioio, bioio-lif, read
 pip install -e ".[notebook]"      # optional: matplotlib + Jupyter for notebooks/
 pip install -e ".[ml,gui]"        # optional: Cellpose + torch (MPS) and Napari review widgets (PyQt6)
 pip install -e ".[ui]"            # optional: local web UI (Streamlit) -> histoai ui
-pytest                            # headless; ~5 min. Napari/Cellpose live tests skip unless installed
+pytest -m "not slow"              # fast set for work in progress: 290 tests, ~2.5 min
+pytest                            # full run before finishing: 358 tests, ~18 min (both measured on a busy
+                                  # 12-thread Windows PC); Napari/Cellpose live tests skip unless installed
 histoai device                    # shows mps / cuda / cpu
 ```
 
