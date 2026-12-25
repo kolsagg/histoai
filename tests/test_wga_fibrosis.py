@@ -29,6 +29,7 @@ def fibrosis_pair(tmp_path_factory: pytest.TempPathFactory) -> dict:
     return res
 
 
+@pytest.mark.slow
 def test_wga_fibrosis_matches_ground_truth(fibrosis_pair: dict) -> None:
     for s, r in fibrosis_pair.values():
         truth, ss = s.summary["wga_ecm_pct"], r.section_summary
@@ -43,12 +44,14 @@ def test_wga_fibrosis_matches_ground_truth(fibrosis_pair: dict) -> None:
     assert added == pytest.approx(s4.summary["fibrosis_patch_area_mm2"], rel=0.15)
 
 
+@pytest.mark.slow
 def test_wga_fibrosis_qc_images(fibrosis_pair: dict) -> None:
     names = {p.name for p in fibrosis_pair[4][1].qc_images}
     assert {"qc_overview.png", "qc_wga_fibrosis.png"} <= names
     assert all(p.is_file() for p in fibrosis_pair[4][1].qc_images)
 
 
+@pytest.mark.slow
 def test_normal_membranes_are_not_fibrosis(tmp_path: Path) -> None:
     s, img, info, rec = _section(SectionParams(height_px=512, width_px=512, seed=3, include_vessel=False, n_debris=0))
     ss = WgaIb4Analyzer(TILED).analyze(img, info, rec, tmp_path).section_summary
@@ -64,6 +67,7 @@ def _truth_has_nucleus(s, cells: pd.DataFrame) -> np.ndarray:  # noqa: ANN001
     return s.cells.set_index("label").has_nucleus.reindex(gl).fillna(False).to_numpy(bool)
 
 
+@pytest.mark.slow
 def test_require_dapi_nucleus_gates_accepted_cells(tmp_path: Path) -> None:
     s, img, info, rec = _section(SectionParams(height_px=768, width_px=768, seed=7))
     base = WgaIb4Analyzer(TILED).analyze(img, info, rec, tmp_path / "a")
@@ -92,6 +96,7 @@ def test_require_dapi_nucleus_without_dapi_is_ignored(tmp_path: Path) -> None:
     assert "accepted_geometry" not in r.tables["cells"]
 
 
+@pytest.mark.slow
 def test_interstitial_wga_exported_to_master_and_prism(study: Path, tmp_path: Path) -> None:
     sheet = SampleSheet.load(study)
     run = tmp_path / "run"

@@ -36,6 +36,7 @@ ROOT = Path(__file__).parents[1]
 
 
 # ------------------------------------------------------------------ new plugins
+@pytest.mark.slow
 @pytest.mark.parametrize(("kind", "stain", "organ", "prefix", "obj"), [
     ("quad", "laminin_csa", "quad", "fiber_csa_um2", "fiber"),
     ("adipose", "adipocyte_area", "adipose", "adipocyte_area_um2", "adipocyte"),
@@ -79,6 +80,7 @@ def test_adipocyte_rejects_fluorescence(tmp_path: Path) -> None:
         analyze_sheet(s, "adipocyte_area", tmp_path / "out")
 
 
+@pytest.mark.slow
 def test_laminin_channel_alias_and_hitl_export(tmp_path: Path) -> None:
     sheet = write_mosaic_fixture_set(tmp_path / "fx", kind="quad", animals_per_group=1, size=512)
     df = pd.read_csv(sheet).drop(columns="channel_order")  # rely on the "Laminin" channel name
@@ -192,6 +194,7 @@ def multiorgan(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return out
 
 
+@pytest.mark.slow
 def test_multiorgan_master_table(multiorgan: Path) -> None:
     agg = multiorgan / "agg"
     master = pd.read_parquet(agg / "animal_master.parquet")
@@ -211,6 +214,7 @@ def test_multiorgan_master_table(multiorgan: Path) -> None:
     assert t.HFpEF_MusclinKO.mean() > t.Chow_WT.mean()
 
 
+@pytest.mark.slow
 def test_multiorgan_correlations_recover_known_links(multiorgan: Path) -> None:
     corr = pd.read_csv(multiorgan / "agg" / "correlations.csv")
     exp = pd.read_csv(multiorgan / "study" / "ground_truth" / "expected_correlations.csv")
@@ -222,6 +226,7 @@ def test_multiorgan_correlations_recover_known_links(multiorgan: Path) -> None:
     assert (multiorgan / "agg" / "correlations_spearman.png").stat().st_size > 1000
 
 
+@pytest.mark.slow
 def test_notebook_runs_on_aggregate_output(multiorgan: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("matplotlib")
     import matplotlib
@@ -244,6 +249,7 @@ def test_notebook_runs_on_aggregate_output(multiorgan: Path, tmp_path: Path, mon
 
 
 # ------------------------------------------------------------------ HITL on the new plugins
+@pytest.mark.slow
 def test_laminin_hitl_finetune_eval_analyze(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import fake_cellpose
     import tifffile

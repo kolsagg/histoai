@@ -28,6 +28,7 @@ def test_project_paths(tmp_path: Path) -> None:
     assert not core.project_paths(tmp_path / "nope", create=False).root.exists()
 
 
+@pytest.mark.slow
 def test_export_results_layout(study: Path, tmp_path: Path) -> None:
     proj = core.project_paths(tmp_path / "proj")
     sheet = SampleSheet.load(study)
@@ -65,6 +66,7 @@ def test_export_results_layout(study: Path, tmp_path: Path) -> None:
     assert loaded is not None and len(loaded["qc_images"]) == len(qc) and loaded["prism"]
 
 
+@pytest.mark.slow
 def test_export_results_cli(study: Path, tmp_path: Path) -> None:
     run = tmp_path / "a" / "wga_ib4"
     sheet = SampleSheet.load(study)

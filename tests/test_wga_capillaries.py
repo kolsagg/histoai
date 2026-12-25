@@ -54,6 +54,7 @@ def mixed(tmp_path_factory: pytest.TempPathFactory):
     return s, _analyze(s.image, tmp_path_factory.mktemp("mixed"))
 
 
+@pytest.mark.slow
 def test_ratio_denominator_counts_only_shape_filtered_cells(mixed) -> None:
     s, res = mixed
     cells, summ = res.tables["cells"], res.section_summary
@@ -65,6 +66,7 @@ def test_ratio_denominator_counts_only_shape_filtered_cells(mixed) -> None:
     assert cells.loc[kept_out, "shape_rejected"].all()
 
 
+@pytest.mark.slow
 def test_ratio_numerator_is_capillary_shares_of_ratio_cells(mixed) -> None:
     """Kapiller 2 µm içindeki k profile eşit paylaşılır; paya yalnız oran hücrelerine düşen pay girer."""
     _, res = mixed
@@ -111,6 +113,7 @@ def vessels(tmp_path_factory: pytest.TempPathFactory):
     return s, _analyze(_paint_vessels(s.image), tmp_path_factory.mktemp("vessels"))
 
 
+@pytest.mark.slow
 def test_large_vessel_is_not_cut_into_capillaries(vessels) -> None:
     """Q-VAT ayrımı: çapı 14 µm'yi aşan damarın (açık yay dahil) hiçbir parçası kapiller olarak çıkmaz."""
     _, res = vessels
@@ -120,6 +123,7 @@ def test_large_vessel_is_not_cut_into_capillaries(vessels) -> None:
         assert not inside.any(), (d, _gap)  # damar içinde hiçbir kapiller adayı (sayılan ya da atılan) yok
 
 
+@pytest.mark.slow
 def test_known_capillary_count_next_to_large_vessels(vessels) -> None:
     """Bilinen kapiller merkezleri (fikstür): damarlar varken her biri bir kez bulunur, fazlası yok.
 

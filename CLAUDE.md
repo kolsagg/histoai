@@ -20,6 +20,8 @@ Arkadaşımın fare kalp/kas/yağ histoloji mikroskop görüntülerini sayısal 
 - Roles: main model orchestrates, sub-agents execute (skill: fable-orchestration)
 
 ## Definition of done
+Çalışırken `pytest -m "not slow"`, iş bitiminde bir kez tam `pytest`: arka planda, çıktı dosyaya, `tail` ile kesmeden. Yaklaşık 5 sn ve üzeri süren ya da yavaş bir hazırlığa (fixture) bağlı yeni test `@pytest.mark.slow` alır.
+
 Tests with pass criteria set by the user, not by the agent. No tests written merely to pass. Show evidence (test output, diff) before claiming done, and write it on the DONE.md line.
 
 ## Agent skills

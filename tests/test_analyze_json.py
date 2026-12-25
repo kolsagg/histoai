@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from agent_privacy import assert_agent_safe
 from typer.testing import CliRunner
 
@@ -12,6 +13,7 @@ from histoai.cli import app
 runner = CliRunner()
 
 
+@pytest.mark.slow
 def test_analyze_json_envelope_has_counts_only(study: Path, tmp_path: Path) -> None:
     out = tmp_path / "01_analysis"
     res = runner.invoke(app, ["analyze", str(study), "--out", str(out), "--animal", "WT-Chow-01", "--json"])

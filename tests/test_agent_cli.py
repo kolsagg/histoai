@@ -24,6 +24,7 @@ def project(study: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+@pytest.mark.slow
 def test_status_json_reports_finished_run(project: Path, study: Path) -> None:
     res = runner.invoke(app, ["status", str(project), "--json"])
     assert res.exit_code == 0, res.stderr
@@ -125,6 +126,7 @@ def test_bad_arguments_give_bad_args_envelope_and_silent_stderr(study: Path, arg
     assert env["error"]["code"] == "bad_args" and res.stderr == ""
 
 
+@pytest.mark.slow
 def test_json_mode_sends_logs_and_warnings_to_project_log_not_stderr(project: Path, study: Path,
                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     import logging
@@ -152,6 +154,7 @@ def test_json_mode_sends_logs_and_warnings_to_project_log_not_stderr(project: Pa
     assert "live preview disabled for" in log and "cannot read" in log and "progress" in log
 
 
+@pytest.mark.slow
 def test_json_log_goes_to_the_target_project_not_the_working_folder(project: Path, study: Path, tmp_path: Path,
                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     # ajan herhangi bir yerde 01_analysis açıp oradan komut koşarsa günlük (hata metni) oraya düşmemeli (D3)
@@ -198,6 +201,7 @@ def test_agent_view_writes_only_allow_listed_fields() -> None:
                              "duration_s": 3.5}]}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("leak", ["animal", "group", "path", "value"])
 def test_privacy_check_catches_each_leak_kind(project: Path, study: Path, leak: str) -> None:
     """Gizlilik denetiminin kendisi: fikstür verisi zarfa girerse kırılmalı."""
@@ -214,6 +218,7 @@ def test_privacy_check_catches_each_leak_kind(project: Path, study: Path, leak: 
         assert_agent_safe(stdout, study, run_dirs=[project / "01_analysis"])
 
 
+@pytest.mark.slow
 def test_human_status_output(project: Path) -> None:
     res = runner.invoke(app, ["status", str(project)])
     assert res.exit_code == 0 and res.stdout.startswith("wga_ib4: done  2/2 sections  ")

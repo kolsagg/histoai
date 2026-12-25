@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 import zarr
 from typer.testing import CliRunner
 
@@ -77,6 +78,7 @@ def test_device() -> None:
     assert res.exit_code == 0 and res.output.split()[0] in {"cpu", "mps", "cuda"}
 
 
+@pytest.mark.slow
 def test_analyze_cli(study: Path, tmp_path: Path) -> None:
     res = runner.invoke(app, ["analyze", str(study), "--out", str(tmp_path),
                               "--animal", "WT-Chow-01"])
