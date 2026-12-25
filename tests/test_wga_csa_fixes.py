@@ -29,6 +29,7 @@ def _run(p: SectionParams, params: dict | None = None, y_um: float | None = None
     return WgaIb4Analyzer(params or {}).analyze(img, info, rec, out).tables["cells"]
 
 
+@pytest.mark.slow
 def test_upper_bound_is_a_setting_and_hypertrophic_cells_count_when_raised(tmp_path: Path) -> None:
     assert WgaIb4Params().filters.max_area_um2 == 1200.0  # varsayılan değişmedi
     p = SectionParams(height_px=640, width_px=640, cm_diameter_um=48.0, seed=3)  # ~1800 µm2 hücreler
@@ -67,6 +68,7 @@ def test_plugin_anisotropic_pixels_scale_area_by_y(tmp_path: Path) -> None:
     np.testing.assert_allclose(aniso[common] / iso[common], 2.0, rtol=1e-6)
 
 
+@pytest.mark.slow
 def test_same_scene_two_resolutions_same_result(tmp_path: Path) -> None:
     res = {}
     for px in (0.5, 0.35, 0.25):

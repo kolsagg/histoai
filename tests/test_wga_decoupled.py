@@ -6,6 +6,7 @@ from pathlib import Path
 import dask.array as da
 import numpy as np
 import pandas as pd
+import pytest
 from skimage.draw import disk, ellipse
 
 from histoai.fixtures import SectionParams, generate_wga_ib4_section
@@ -125,6 +126,7 @@ def test_nucleus_capillary_matching() -> None:
     assert lab.tolist() == [11, 11, 0] and np.allclose(d[:2], 3.0) and np.isnan(d[2])
 
 
+@pytest.mark.slow
 def test_fusion_discards_intracellular_ib4_and_gates_on_cm_nuclei(tmp_path: Path) -> None:
     p = SectionParams(height_px=512, width_px=512, longitudinal_fraction=0.0, seed=4)
     s, img, info, rec = _section(p)

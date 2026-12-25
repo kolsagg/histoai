@@ -90,6 +90,7 @@ def test_crops_root_for_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert crops_root_for(tmp_path / "x") == tmp_path / "p2" / "02_hitl_crops"
 
 
+@pytest.mark.slow
 def test_gate_rejects_and_skips_before_segmentation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                     gate_on: None) -> None:
     s, img, info, rec = _section(SectionParams(height_px=512, width_px=512, seed=5))

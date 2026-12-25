@@ -8,6 +8,7 @@ from pathlib import Path
 
 import dask.array as da
 import numpy as np
+import pytest
 from PIL import Image
 
 from histoai.core.engine import analyze_sheet
@@ -88,6 +89,7 @@ def test_live_progress_throttles_writes(study: Path, tmp_path: Path) -> None:
     assert live.writes - n0 == 3  # after tiles 5, 10 and the last one
 
 
+@pytest.mark.slow
 def test_analyze_writes_live_progress(study: Path, tmp_path: Path) -> None:
     sheet = SampleSheet.load(study)
     out = tmp_path / "run"

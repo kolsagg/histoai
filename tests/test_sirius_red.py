@@ -74,6 +74,7 @@ def nominal() -> SyntheticBrightfield:
 
 
 # ------------------------------------------------------------------ generator
+@pytest.mark.slow
 def test_generator_ground_truth_is_consistent(nominal: SyntheticBrightfield) -> None:
     s, sec = nominal.summary, nominal
     assert set(np.unique(sec.regions)) == {GLASS, VENTRICLE, VESSEL_LUMEN, TISSUE}
@@ -88,6 +89,7 @@ def test_generator_ground_truth_is_consistent(nominal: SyntheticBrightfield) -> 
     assert sec.image.dtype == np.uint8 and sec.image.shape == (SIZE, SIZE, 3)
 
 
+@pytest.mark.slow
 def test_batch_shift_changes_colour_not_truth(nominal: SyntheticBrightfield) -> None:
     shifted = section(seed=1, batch=BatchShift(sirius_scale=0.6, sirius_rotation_deg=8,
                                                illumination_rgb=(230, 236, 240)))
@@ -122,6 +124,7 @@ def test_macenko_recovers_rotated_vectors_and_falls_back() -> None:
 
 
 # ------------------------------------------------------------------ plugin accuracy
+@pytest.mark.slow
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_accuracy_vs_ground_truth(seed: int, tmp_path: Path) -> None:
     sec = section(seed=seed, batch=BatchShift.random(np.random.default_rng(seed), 1.0))
@@ -144,6 +147,7 @@ def test_accuracy_vs_ground_truth(seed: int, tmp_path: Path) -> None:
     assert all(p.exists() for p in res.qc_images)
 
 
+@pytest.mark.slow
 def test_normalisation_cancels_staining_intensity_batches(tmp_path: Path) -> None:
     for batch in (BatchShift(sirius_scale=0.55), BatchShift(sirius_scale=1.6, counter_scale=1.3)):
         sec = section(seed=5, batch=batch)
@@ -155,6 +159,7 @@ def test_normalisation_cancels_staining_intensity_batches(tmp_path: Path) -> Non
         assert normed.section_summary["normalization_scale"] != 1.0
 
 
+@pytest.mark.slow
 def test_hue_shift_handled_by_macenko(tmp_path: Path) -> None:
     sec = section(seed=5, batch=BatchShift(sirius_rotation_deg=10, counter_rotation_deg=-8))
     res = run(sec, tmp_path)
@@ -162,6 +167,7 @@ def test_hue_shift_handled_by_macenko(tmp_path: Path) -> None:
     assert rel_err(res, sec, "fibrosis_pct") < 0.05
 
 
+@pytest.mark.slow
 def test_fast_green_counterstain(tmp_path: Path) -> None:
     sec = section(seed=4, counterstain="fast_green")
     res = run(sec, tmp_path, {"stain": {"counterstain": "fast_green"}})
@@ -171,6 +177,7 @@ def test_fast_green_counterstain(tmp_path: Path) -> None:
 HUE_SHIFT = BatchShift(sirius_rotation_deg=10, counter_rotation_deg=-8)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("method", "batch"), [("lab", BatchShift()), ("lab", HUE_SHIFT), ("hsv", BatchShift())])
 def test_colour_space_fallbacks(method: str, batch: BatchShift, tmp_path: Path) -> None:
     """Colour-only fallbacks: ±25 %. HSV uses a fixed red hue band, so it is not robust to stain
@@ -182,6 +189,7 @@ def test_colour_space_fallbacks(method: str, batch: BatchShift, tmp_path: Path) 
     assert "color_threshold" in res.section_summary
 
 
+@pytest.mark.slow
 def test_tile_size_does_not_change_result(nominal: SyntheticBrightfield, tmp_path: Path) -> None:
     a = run(nominal, tmp_path, {"tiling": {"tile_px": 4096}}).section_summary
     b = run(nominal, tmp_path, {"tiling": {"tile_px": 384, "calibration_tiles": 40}}).section_summary
@@ -190,6 +198,7 @@ def test_tile_size_does_not_change_result(nominal: SyntheticBrightfield, tmp_pat
     assert b["fibrosis_pct"] == pytest.approx(a["fibrosis_pct"], rel=0.01)
 
 
+@pytest.mark.slow
 def test_mask_downsampling_keeps_accuracy(nominal: SyntheticBrightfield, tmp_path: Path) -> None:
     res = run(nominal, tmp_path, {"tissue": {"max_render_px": 512}})
     assert res.section_summary["mask_downsample"] == 3
@@ -208,6 +217,7 @@ def _mask(tmp: Path, shape: tuple[int, int], boxes: dict[int, tuple[int, int, in
     return path
 
 
+@pytest.mark.slow
 def test_roi_exclude_and_manual_perivascular(nominal: SyntheticBrightfield, tmp_path: Path) -> None:
     base = run(nominal, tmp_path).section_summary
     # a 200 x 200 px block of interstitial tissue (no lumen, no perivascular zone)
@@ -240,6 +250,7 @@ def test_roi_mask_aspect_ratio_checked(tmp_path: Path) -> None:
         load_roi_mask(path, (200, 200))
 
 
+@pytest.mark.slow
 def test_rejects_non_rgb(nominal: SyntheticBrightfield, tmp_path: Path) -> None:
     img, info, smp = as_input(nominal)
     info = info.model_copy(update={"is_rgb": False})
@@ -277,6 +288,7 @@ def psr_study(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return out / "sample_sheet.csv"
 
 
+@pytest.mark.slow
 def test_cli_analyze_sirius_end_to_end(psr_study: Path, tmp_path: Path) -> None:
     res = runner.invoke(app, ["analyze", str(psr_study), "--stain", "sirius_red", "--out", str(tmp_path)])
     assert res.exit_code == 0, res.output
@@ -299,6 +311,7 @@ def test_cli_analyze_sirius_end_to_end(psr_study: Path, tmp_path: Path) -> None:
     assert list((tmp_path / "_runs").glob("analyze_run_*.json"))
 
 
+@pytest.mark.slow
 def test_cli_stain_reference_roundtrip(psr_study: Path, tmp_path: Path) -> None:
     image = sorted(psr_study.parent.glob("WT-Chow-01_*.ome.tif"))[0]
     ref = tmp_path / "ref.yaml"
@@ -317,12 +330,14 @@ def test_cli_stain_reference_roundtrip(psr_study: Path, tmp_path: Path) -> None:
     assert s.loc[s.section_id == "S1", "normalization_scale"].iloc[0] == pytest.approx(1.0, abs=0.01)
 
 
+@pytest.mark.slow
 def test_cli_rejects_backend_for_sirius(psr_study: Path, tmp_path: Path) -> None:
     res = runner.invoke(app, ["analyze", str(psr_study), "--stain", "sirius_red", "--out", str(tmp_path),
                               "--backend", "cellpose"])
     assert res.exit_code == 2
 
 
+@pytest.mark.slow
 def test_generator_set_metadata(psr_study: Path) -> None:
     sheet = pd.read_csv(psr_study)
     assert set(sheet.stain) == {"sirius_red"} and len(sheet) == 8

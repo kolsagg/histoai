@@ -37,6 +37,7 @@ def _rel(a: float, b: float) -> float:
     return abs(a / b - 1)
 
 
+@pytest.mark.slow
 def test_section_metrics_match_ground_truth(analysed) -> None:
     _, sections, gts, _ = analysed
     rows = []
@@ -55,6 +56,7 @@ def test_section_metrics_match_ground_truth(analysed) -> None:
         assert (err[k] <= tol).all(), f"{k} error above {tol}:\n{err[k]}"
 
 
+@pytest.mark.slow
 def test_cross_sections_found_and_longitudinal_rejected(analysed) -> None:
     out, sections, _, gt_cells = analysed
     import zarr  # noqa: F401
@@ -82,6 +84,7 @@ def test_cross_sections_found_and_longitudinal_rejected(analysed) -> None:
     assert max(leak) == 0, leak
 
 
+@pytest.mark.slow
 def test_group_effect_detected_at_animal_level(analysed) -> None:
     _, sections, _, _ = analysed
     animals = sections.groupby(["animal_id", "condition"], as_index=False)[
@@ -92,6 +95,7 @@ def test_group_effect_detected_at_animal_level(analysed) -> None:
     assert g.loc["HFpEF", "capillary_to_cm_ratio"] < 0.92 * g.loc["Chow", "capillary_to_cm_ratio"]
 
 
+@pytest.mark.slow
 def test_outputs_written(analysed) -> None:
     out, sections, _, _ = analysed
     sec = out / sections.animal_id[0] / f"heart_wga_ib4_{sections.section_id[0]}"
@@ -120,6 +124,7 @@ def _section(p: SectionParams):
     return s, da.from_array(s.image[:, None], chunks=(1, 1, 128, 128)), info, rec
 
 
+@pytest.mark.slow
 def test_tiling_does_not_change_results(tmp_path: Path) -> None:
     s, img, info, rec = _section(SectionParams(height_px=640, width_px=640, seed=5))
     fixed = {"segmentation": {"membrane_threshold": 3800.0},
@@ -143,6 +148,7 @@ def test_without_dapi(tmp_path: Path) -> None:
         WgaIb4Analyzer({"dapi": {"enabled": "on"}}).analyze(img, info, rec, tmp_path)
 
 
+@pytest.mark.slow
 def test_rejection_reasons_are_explicit(analysed) -> None:
     out, sections, _, _ = analysed
     cells = pd.read_parquet(next(out.glob("*/heart_wga_ib4_S1/cells.parquet")))

@@ -170,6 +170,7 @@ def test_command_builders() -> None:
     assert not core.is_section_line("== wga_ib4") and not core.is_section_line("8 sections -> out/sections.csv")
 
 
+@pytest.mark.slow
 def test_ui_analyze_run_streams_progress(study: Path, tmp_path: Path) -> None:
     """The UI's Analyze button path: params file + CLI subprocess + per-section progress lines."""
     out = tmp_path / "run"
@@ -359,6 +360,7 @@ def test_app_tab1_list_series_and_sheet(apptest, study: Path, tmp_path: Path) ->
     assert at.session_state["t2_sheet"] == str(tmp_path / "sample_sheet.csv")
 
 
+@pytest.mark.slow
 def test_app_tab2_runs_in_project_and_shows_qc(apptest, study: Path, tmp_path: Path) -> None:  # noqa: ANN001
     proj = core.project_paths(tmp_path / "proj")
     animal = SampleSheet.load(study).samples[0].animal_id

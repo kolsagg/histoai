@@ -62,6 +62,7 @@ def fake_cp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModelRegistry:
 
 
 # ------------------------------------------------------------------ crops
+@pytest.mark.slow
 def test_export_crops_layout_and_reproducibility(crops: Path, study: Path, tmp_path: Path) -> None:
     m = pd.read_csv(crops / "manifest.csv")
     assert 12 <= len(m) <= 16 and m.animal_id.nunique() == 4  # <= 8 sections x 2 (crops need >= 5 cells)
@@ -255,6 +256,7 @@ def test_eval_ranks_finetuned_above_offtheshelf(dataset: Path, fake_cp: ModelReg
     assert mv.ref in res.output and "F1" in res.output
 
 
+@pytest.mark.slow
 def test_analyze_with_registered_model(dataset: Path, fake_cp: ModelRegistry, study: Path, tmp_path: Path) -> None:
     train_model(dataset, TrainConfig(epochs=2, diameter_um=17.0), fake_cp)
     out = tmp_path / "run"
@@ -303,6 +305,7 @@ def test_train_inside_project_registers_under_project_models(dataset: Path, fake
     assert res.exit_code == 0 and (tmp_path / "explicit" / "wga_ib4").exists()
 
 
+@pytest.mark.slow
 def test_export_from_run_uses_run_params(study: Path, tmp_path: Path) -> None:
     run = tmp_path / "run"
     analyze_sheet(SampleSheet.load(study), "wga_ib4", run, params={"segmentation": {"h_maxima_um": 2.5}},
@@ -324,6 +327,7 @@ def psr_sheet(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return out / "sample_sheet.csv"
 
 
+@pytest.mark.slow
 def test_roi_mask_roundtrip_into_sirius_red(psr_sheet: Path, tmp_path: Path) -> None:
     sheet_path = tmp_path / "sheet.csv"
     shutil.copy(psr_sheet, sheet_path)

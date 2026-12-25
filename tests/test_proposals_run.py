@@ -215,6 +215,7 @@ def test_unknown_proposal_id(tmp_path: Path) -> None:
     assert res.exit_code == 3 and json.loads(res.stdout)["error"]["code"] == "proposal_not_found"
 
 
+@pytest.mark.slow
 def test_real_analysis_uses_project_defaults_and_candidate_diff(tmp_path: Path) -> None:
     from histoai.fixtures import SectionParams, write_fixture_set
     from histoai.proposals.defaults import save_defaults

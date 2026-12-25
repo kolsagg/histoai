@@ -37,6 +37,7 @@ class _BosSegmenter:
         return np.zeros(data.shape[-2:], np.uint32)
 
 
+@pytest.mark.slow
 def test_sifir_nesneli_kesit_cokmez_ve_bos_isaretlenir(mini: Path, tmp_path: Path,
                                                        monkeypatch: pytest.MonkeyPatch) -> None:
     from histoai.plugins.wga_ib4.plugin import WgaIb4Analyzer

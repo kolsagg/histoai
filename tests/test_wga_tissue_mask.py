@@ -38,6 +38,7 @@ def section() -> np.ndarray:
     return generate_wga_ib4_section(SectionParams(height_px=512, width_px=512, pixel_size_um=PX, seed=2)).image
 
 
+@pytest.mark.slow
 def test_large_blank_glass_leaves_threshold_and_csa_unchanged(section: np.ndarray, tmp_path: Path) -> None:
     rng = np.random.default_rng(0)
     canvas = _glass((section.shape[0], 1024, 1024), rng)  # kesit alanın %25'i, kalanı cam
@@ -52,6 +53,7 @@ def test_large_blank_glass_leaves_threshold_and_csa_unchanged(section: np.ndarra
     assert glass["n_cm_accepted"] == pytest.approx(plain["n_cm_accepted"], rel=0.05)
 
 
+@pytest.mark.slow
 def test_tears_and_gaps_yield_no_objects(section: np.ndarray, tmp_path: Path) -> None:
     rng = np.random.default_rng(1)
     img = section.copy()
